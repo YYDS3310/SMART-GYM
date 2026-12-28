@@ -123,3 +123,9 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--green);outline
 /* V1.9: make live hold value easy to read over the camera preview */
 .camera-overlay-metrics #overlayHold { color: #8ff0bd; font-variant-numeric: tabular-nums; }
 #overlaySide { font-weight: 800; letter-spacing: .04em; }
+
+/* V1.9.6: high-visibility in-camera gesture confirmation and shoulder movement label */
+.gesture-alert{position:absolute;z-index:12;left:50%;top:50%;transform:translate(-50%,-50%);width:min(84%,360px);padding:20px 18px;border:2px solid #8ff0bd;border-radius:20px;background:rgba(5,18,13,.94);box-shadow:0 12px 45px #000b,0 0 0 999px #0002;display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;color:#f3fff8;pointer-events:none;backdrop-filter:blur(10px)}
+.gesture-alert[hidden]{display:none}.gesture-alert-icon{font-size:clamp(64px,18vw,92px);line-height:1.1;filter:drop-shadow(0 4px 10px #4dd58a66)}.gesture-alert strong{font-size:clamp(14px,4vw,18px);font-weight:950;letter-spacing:1px;color:#9bf5bf}.gesture-alert span{font-size:clamp(11px,3vw,13px);line-height:1.4;color:#fff}.gesture-pop{animation:gesturePop .22s ease-out}@keyframes gesturePop{from{opacity:0;scale:.82}to{opacity:1;scale:1}}
+#overlayMovementType{color:#ffd98b;font-weight:900;white-space:nowrap}
+@media(max-width:600px){.gesture-alert{padding:17px 14px;border-radius:17px}.camera-overlay-hints{flex-wrap:wrap}.camera-overlay-hints #overlayMovementType{font-size:8px}}
