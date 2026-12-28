@@ -5,6 +5,7 @@ const video = $("camera");
 const canvas = $("overlay");
 const ctx = canvas.getContext("2d");
 const STORAGE_KEY = "smartgym-workout-history-v1";
+const SETTINGS_KEY = "smartgym-exercise-settings-v1";
 
 const exerciseConfig = {
   curl: { name: "Bicep Curl", guide: "Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.", metric: "elbow", top: 65, bottom: 150, start: "extended" },
@@ -12,6 +13,18 @@ const exerciseConfig = {
   squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" },
   chest: { name: "Chest Press", guide: "Choose your chest press variation and follow its camera-position guide.", metric: "chestElbow", top: 145, bottom: 105, start: "bent" }
 };
+
+const exercisePresets = {
+  curl: { reps: 12, sets: 3, rest: 60 },
+  press: { reps: 10, sets: 3, rest: 90 },
+  squat: { reps: 12, sets: 3, rest: 90 },
+  "chest-machine": { reps: 12, sets: 3, rest: 90 },
+  "chest-dumbbell": { reps: 10, sets: 3, rest: 120 },
+  "chest-barbell": { reps: 8, sets: 3, rest: 120 }
+};
+let savedSettings = loadSettings();
+let targetReps = 12;
+let targetSets = 3;
 
 const chestVariants = {
   machine: {
@@ -52,7 +65,6 @@ let lastRepAt = 0;
 let restDeadline = 0;
 let restStartedAt = 0;
 let restDuration = 60;
-let setDelay = 4;
 let lastPoseAt = 0;
 let poseVisible = false;
 let lastMetric = null;
@@ -64,6 +76,12 @@ function showToast(message) {
   clearTimeout(toastTimeout); toastTimeout = setTimeout(() => toast.classList.remove("show"), 2600);
 }
 function loadHistory() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch { return []; } }
+function loadSettings() { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch { return {}; } }
+function settingsKey() { return selectedExercise === "chest" ? `chest-${selectedChestVariant}` : selectedExercise; }
+function activePreset() { return exercisePresets[settingsKey()]; }
+function applyExerciseSettings() { const preset=activePreset(); const saved=savedSettings[settingsKey()] || preset; targetReps=Number(saved.reps)||preset.reps; targetSets=Number(saved.sets)||preset.sets; restDuration=Number(saved.rest)||preset.rest; $("targetReps").value=targetReps; $("targetSets").value=targetSets; $("restDuration").value=String(restDuration); updatePresetSummary(); }
+function saveExerciseSettings() { savedSettings[settingsKey()]={reps:targetReps,sets:targetSets,rest:restDuration}; localStorage.setItem(SETTINGS_KEY,JSON.stringify(savedSettings)); updatePresetSummary(); }
+function updatePresetSummary() { $("presetSummary").textContent=`${targetReps} reps · ${targetSets} sets · ${restDuration} sec rest`; }
 function saveHistory() { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 50))); renderHistory(); }
 function renderHistory() {
   const root = $("historyList");
@@ -80,6 +98,11 @@ function currentGuide() {
 function updateUI() {
   $("setCount").textContent = setCount;
   $("repCount").textContent = repCount;
+  $("overlayReps").textContent = `${repCount}/${targetReps}`;
+  $("overlaySets").textContent = `SET ${Math.min(setCount+1,targetSets)}/${targetSets}`;
+  $("overlayExercise").textContent = currentExerciseName().toUpperCase();
+  $("overlayTimer").textContent = $("timerDisplay").textContent;
+  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING" : "REST TIMER";
   $("exerciseLabel").textContent = currentExerciseName();
   $("guideTitle").textContent = currentExerciseName();
   $("guideText").textContent = currentGuide();
@@ -89,14 +112,15 @@ function updateUI() {
   }
   $("repHint").textContent = phase === "rest" ? "Set completed" : phase === "moving" ? "Movement detected" : "Waiting for movement";
   $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting" : phase === "moving" ? "Tracking reps" : "Ready";
-  $("timerState").textContent = phase === "rest" ? "REST IN PROGRESS" : "AUTO-STARTS AFTER YOUR SET";
+  $("timerState").textContent = phase === "rest" ? "REST IN PROGRESS" : phase === "complete" ? "WORKOUT COMPLETE" : `AUTO START AT ${targetReps} REPS`;
+  $("overlayReps").textContent = `${repCount}/${targetReps}`;
 }
 function selectExercise(key) {
   if (running) { showToast("Stop the camera before changing exercise."); return; }
   selectedExercise = key;
   document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
   repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
-  updateUI();
+  applyExerciseSettings(); updateUI();
 }
 function angle(a,b,c) {
   const ba = {x:a.x-b.x,y:a.y-b.y}; const bc = {x:c.x-b.x,y:c.y-b.y};
@@ -150,7 +174,7 @@ function getMetric(lm) {
   return {value:(hip.y-ankle.y)/bodySpan, confidence:visibility};
 }
 function updateRepDetection(metric, now) {
-  if (!metric || !Number.isFinite(metric.value)) return;
+  if (phase === "complete" || !metric || !Number.isFinite(metric.value)) return;
   lastMetric = metric.value;
   const cfg = selectedExercise === "chest" ? chestVariants[selectedChestVariant] : exerciseConfig[selectedExercise];
   if (selectedExercise === "curl") {
@@ -185,19 +209,22 @@ function updateRepDetection(metric, now) {
   }
 }
 function registerRep(now) {
+  if (phase === "complete") return;
   if (phase === "rest") cancelRestForNewSet();
   repCount += 1; phase = "moving"; lastRepAt = now; lastPoseAt = now;
   $("repCount").textContent = repCount; $("repHint").textContent = "Movement detected";
   $("detectionState").textContent = "Tracking reps";
+  updateUI();
+  if (repCount >= targetReps) finishSet();
 }
 function finishSet() {
   if (repCount <= 0 || phase === "rest") return;
   setCount += 1;
   history.unshift({exercise:currentExerciseName(),set:setCount,reps:repCount,date:new Date().toISOString()});
   saveHistory();
-  phase = "rest"; restStartedAt = lastRepAt || performance.now(); restDeadline = restStartedAt + restDuration*1000;
+  phase = "rest"; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
   $("timerCard").classList.add("timer-active");
-  updateUI(); showToast(`Set ${setCount} detected · Rest timer started`);
+  updateUI(); showToast(setCount >= targetSets ? `All ${targetSets} sets completed!` : `Set ${setCount}/${targetSets} completed · Rest started`);
   if (navigator.vibrate) navigator.vibrate([100,60,100]);
 }
 function cancelRestForNewSet() {
@@ -214,9 +241,9 @@ function tickRest(now) {
   const elapsed = Math.max(0, now-restStartedAt);
   $("timerProgress").style.width = `${Math.min(100,elapsed/(restDuration*1000)*100)}%`;
   if (seconds <= 0) {
-    phase = "ready"; repCount = 0; movementPhase = "idle"; restDeadline = 0;
+    phase = setCount >= targetSets ? "complete" : "ready"; repCount = 0; movementPhase = "idle"; restDeadline = 0;
     $("timerDisplay").textContent = "00:00"; $("timerCard").classList.remove("timer-active");
-    updateUI(); showToast("Rest complete · Ready for your next set");
+    updateUI(); showToast(setCount >= targetSets ? "Workout complete · Great work!" : "Rest complete · Ready for your next set");
     if (navigator.vibrate) navigator.vibrate([250,100,250,100,450]);
     playBeep();
   }
@@ -244,13 +271,13 @@ async function startCamera() {
   if (!window.isSecureContext) { showToast("Camera requires HTTPS or localhost."); return; }
   try {
     $("startCamera").disabled = true; $("startCamera").textContent = "Opening camera…";
-    cameraStream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"user"},width:{ideal:720},height:{ideal:1280},frameRate:{ideal:24,max:30}}});
+    cameraStream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"user"},width:{ideal:1080},height:{ideal:1920},aspectRatio:{ideal:9/16},frameRate:{ideal:24,max:30}}});
     video.muted = true; video.autoplay = true; video.playsInline = true;
     video.setAttribute("playsinline", ""); video.setAttribute("autoplay", ""); video.setAttribute("muted", "");
     video.srcObject = cameraStream;
     await new Promise((resolve) => { if (video.readyState >= 2) resolve(); else video.onloadedmetadata = () => resolve(); });
     await video.play();
-    canvas.width = video.videoWidth || 720; canvas.height = video.videoHeight || 1280;
+    canvas.width = video.videoWidth || 1080; canvas.height = video.videoHeight || 1920;
     $("cameraPlaceholder").style.display="none"; $("cameraStatus").textContent="CAMERA LIVE · LOADING AI"; $("cameraStatus").className="status live";
     $("poseStatus").textContent="LIVE PREVIEW · LOADING AI"; $("startCamera").textContent="Loading AI model…"; $("stopCamera").disabled=false;
     showToast("Camera preview is live. AI is loading on this phone.");
@@ -292,8 +319,8 @@ function loop() {
     } catch(err) { console.error("Pose inference error",err); }
     frameCounter++;
     if (now-fpsStarted>=1000) { $("fpsStatus").textContent=`${Math.round(frameCounter*1000/(now-fpsStarted))} FPS`; frameCounter=0;fpsStarted=now; }
-    if (phase === "moving" && repCount>0 && now-lastRepAt >= setDelay*1000) finishSet();
     tickRest(now);
+    $("overlayTimer").textContent = $("timerDisplay").textContent;
   }
   rafId=requestAnimationFrame(loop);
 }
@@ -303,10 +330,25 @@ $("chestVariant").addEventListener("change", e => {
   if (running) { showToast("Stop the camera before changing chest press type."); e.target.value = selectedChestVariant; return; }
   selectedChestVariant = e.target.value;
   repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
-  updateUI();
+  applyExerciseSettings(); updateUI();
 });
-$("restDuration").addEventListener("change",e=>{restDuration=Number(e.target.value);});
-$("setDelay").addEventListener("change",e=>{setDelay=Number(e.target.value);});
+$("customizeToggle").addEventListener("click",()=>{
+  const panel=$("customSettings"); const open=panel.hidden; panel.hidden=!open;
+  $("customizeToggle").textContent=open?"Done":"Customize";
+  $("customizeToggle").setAttribute("aria-expanded",String(open));
+});
+function commitCustomSettings() {
+  targetReps=Math.max(1,Math.min(50,Number($("targetReps").value)||activePreset().reps));
+  targetSets=Math.max(1,Math.min(20,Number($("targetSets").value)||activePreset().sets));
+  restDuration=Number($("restDuration").value)||activePreset().rest;
+  $("targetReps").value=targetReps; $("targetSets").value=targetSets;
+  saveExerciseSettings(); updateUI();
+}
+["targetReps","targetSets","restDuration"].forEach(id=>$(id).addEventListener("change",commitCustomSettings));
+$("resetPreset").addEventListener("click",()=>{
+  delete savedSettings[settingsKey()]; localStorage.setItem(SETTINGS_KEY,JSON.stringify(savedSettings));
+  applyExerciseSettings(); updateUI(); showToast("Exercise preset restored");
+});
 $("startCamera").addEventListener("click",startCamera);
 $("stopCamera").addEventListener("click",stopCamera);
 $("clearHistory").addEventListener("click",()=>{if(confirm("Clear all locally saved workout sets?")){history=[];saveHistory();showToast("Local history cleared");}});
@@ -314,4 +356,4 @@ window.addEventListener("beforeunload",()=>{stopCamera();landmarker?.close();});
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(err => console.warn("Service worker unavailable", err)));
 }
-renderHistory(); updateUI();
+renderHistory(); applyExerciseSettings(); updateUI();

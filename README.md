@@ -1,4 +1,4 @@
-# SmartGym Web — Phone Edition
+# SmartGym Web — Phone Edition V1.3
 
 A mobile-first PWA prototype for camera-based rep counting and automatic rest timing. Pose inference runs in the browser on the device. Camera frames are not recorded or uploaded by this app. The MediaPipe library and model are downloaded from their public hosting URLs when the app first loads.
 
@@ -20,6 +20,10 @@ Camera access on an iPhone requires HTTPS. To test on a phone, deploy this folde
 
 ## Notes and limitations
 
+- V1.3 requests a portrait-oriented camera stream and displays workout metrics as an overlay inside the camera preview.
+- Ultra-wide lens selection is browser/device-dependent. The app requests portrait capture, but iPhone Safari does not reliably expose a manual front-camera lens selector.
+- Built-in muscle-growth presets (3 sets each): Bicep Curl 12 reps/60 sec; Shoulder Press 10 reps/90 sec; Squat 12 reps/90 sec; Machine Chest Press 12 reps/90 sec; Dumbbell Bench Press 10 reps/120 sec; Barbell Bench Press 8 reps/120 sec.
+- Reaching the target rep count completes the set and starts the rest timer automatically. Custom reps, sets and rest duration are saved separately for each exercise.
 - Choose the exercise before starting the camera.
 - Keep the full body visible and well lit.
 - Exercise detectors use heuristic pose geometry and need real-world calibration. They are not a validated fitness measurement system.

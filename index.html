@@ -43,13 +43,15 @@
         </label>
         <p class="variant-note" id="chestVariantNote">Choose the equipment you are using. SmartGym uses a different camera guide for each variation.</p>
       </div>
-      <div class="setup-bottom">
-        <label class="field">Rest duration
-          <select id="restDuration"><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60" selected>60 seconds</option><option value="90">90 seconds</option><option value="120">120 seconds</option></select>
-        </label>
-        <label class="field">Set-end sensitivity
-          <select id="setDelay"><option value="3">Quick · 3 sec</option><option value="4" selected>Normal · 4 sec</option><option value="6">Patient · 6 sec</option></select>
-        </label>
+      <div class="preset-row">
+        <div class="preset-summary"><span class="preset-label">SMART PRESET · MUSCLE GROWTH</span><strong id="presetSummary">12 reps · 3 sets · 60 sec rest</strong></div>
+        <button type="button" id="customizeToggle" class="button secondary customize-button" aria-expanded="false">Customize</button>
+      </div>
+      <div class="custom-settings" id="customSettings" hidden>
+        <label class="field">Target reps<input id="targetReps" type="number" min="1" max="50" value="12" inputmode="numeric"></label>
+        <label class="field">Total sets<input id="targetSets" type="number" min="1" max="20" value="3" inputmode="numeric"></label>
+        <label class="field">Rest duration<select id="restDuration"><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60" selected>60 seconds</option><option value="90">90 seconds</option><option value="120">120 seconds</option><option value="180">180 seconds</option></select></label>
+        <button type="button" id="resetPreset" class="text-button reset-preset">Reset to preset</button>
       </div>
     </section>
 
@@ -61,7 +63,18 @@
           <canvas id="overlay"></canvas>
           <div class="framing-guide" id="framingGuide" aria-hidden="true"><span class="guide-corner tl"></span><span class="guide-corner tr"></span><span class="guide-corner bl"></span><span class="guide-corner br"></span><span class="guide-center-line"></span><span class="guide-label">KEEP HEAD · HIPS · FEET IN FRAME</span></div>
           <div class="camera-placeholder" id="cameraPlaceholder"><div class="camera-symbol">◎</div><strong>Camera preview</strong><span>Place your phone vertically<br>and keep your full body visible.</span></div>
-          <div class="camera-hud"><span id="poseStatus">WAITING FOR CAMERA</span><span id="fpsStatus">— FPS</span></div>
+          <div class="camera-overlay-top">
+            <div class="camera-overlay-brand">SMARTGYM <span id="overlayExercise">BICEP CURL</span></div>
+            <div class="camera-overlay-metrics">
+              <div><strong id="overlayReps">0/12</strong><small>REPS</small></div>
+              <div><strong id="overlaySets">SET 1/3</strong><small>SETS</small></div>
+            </div>
+          </div>
+          <div class="camera-overlay-bottom">
+            <div><small id="overlayTimerLabel">REST TIMER</small><strong id="overlayTimer">00:00</strong></div>
+            <span id="poseStatus">WAITING FOR CAMERA</span>
+          </div>
+          <div class="camera-hud"><span id="fpsStatus">— FPS</span></div>
         </div>
         <div class="camera-actions"><button id="startCamera" class="button primary">Start camera & AI</button><button id="stopCamera" class="button secondary" disabled>Stop camera</button></div>
         <p class="privacy-note"><span>●</span> Video is analysed on this phone. No recording or video upload.</p>
