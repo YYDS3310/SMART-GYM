@@ -58,6 +58,7 @@ let poseInferenceErrors = 0;
 let lastPoseSeenAt = 0;
 let lastPoseRecoveryAt = 0;
 let lastPoseInferenceAt = 0;
+let lastValidMetricAt = 0;
 let cameraStream = null;
 let availableFrontCameras = [];
 let audioContext = null;
@@ -88,7 +89,7 @@ let lastPoseAt = 0;
 let poseVisible = false;
 let lastMetric = null;
 let repDetails = [];
-let curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 } };
+let curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 } };
 let holdStartedAt = 0;
 let currentHoldSeconds = 0;
 let repStartMetric = null;
@@ -160,7 +161,7 @@ function selectExercise(key) {
   exitConfirmPending = false; exitConfirmDeadline = 0;
   document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
   repCount = 0; setCount = 0; repDetails = [];
-  curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 } };
+  curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 } };
   holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null;
   movementPhase = "idle"; lastRepAt = 0; restDeadline = 0; restStartedAt = 0;
   applyExerciseSettings();
@@ -200,8 +201,17 @@ function getCurlArmMetrics(lm) {
   return result;
 }
 function updateCurlArm(side, metric, now) {
-  if (!metric) return;
   const state = curlArmState[side];
+  // Brief landmark dropouts should not freeze the arm state. Only reset this arm
+  // after it has genuinely been unavailable for a sustained period.
+  if (!metric || !Number.isFinite(metric.value)) {
+    if (state.lastSeenAt && now - state.lastSeenAt > 1500) {
+      state.phase = "idle"; state.peak = null; state.holdStartedAt = 0;
+      state.holdCandidateAt = 0; state.lastHoldSeconds = 0;
+    }
+    return;
+  }
+  state.lastSeenAt = now;
   // Partial-range tolerant thresholds; each arm is tracked independently.
   const bottom = 150, top = 112, holdExit = 128;
   if (state.phase === "idle" && metric.value > bottom) state.phase = "extended";
@@ -210,13 +220,18 @@ function updateCurlArm(side, metric, now) {
   }
   if (state.phase === "flexing") {
     state.peak = state.peak === null ? metric.value : Math.min(state.peak, metric.value);
-    // Confirm the top position briefly before starting the hold clock. The recorded
-    // start is backdated to the first frame inside the hold zone, not the swing-up.
+    // Hold timing starts only after a stable top position. A rep does NOT require
+    // reaching the hold zone: a valid partial curl can still complete on lowering.
     if (metric.value <= top) {
       if (!state.holdCandidateAt) state.holdCandidateAt = now;
       if (now - state.holdCandidateAt >= 250) { state.phase = "holding"; state.holdStartedAt = state.holdCandidateAt; }
     } else {
       state.holdCandidateAt = 0;
+      // If the user reverses direction before the strict hold threshold, continue
+      // the rep cycle instead of leaving the state stuck in `flexing` indefinitely.
+      if (state.peak !== null && state.peak < 138 && metric.value > holdExit) {
+        state.phase = "lowering"; state.lastHoldSeconds = 0;
+      }
     }
   }
   if (state.phase === "holding") {
@@ -692,8 +707,13 @@ function loop() {
               $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"BODY PARTIALLY VISIBLE · ADJUST POSITION";
               if (selectedExercise === "curl") {
                 const arms = getCurlArmMetrics(lm);
-                if (arms.left || arms.right) { lastPoseAt=now; updateCurlArm("left",arms.left,now); updateCurlArm("right",arms.right,now); }
-              } else if (metric) { lastPoseAt=now; updateRepDetection(metric,now); }
+                if (arms.left || arms.right) lastPoseAt=now;
+                updateCurlArm("left",arms.left,now); updateCurlArm("right",arms.right,now);
+              } else if (metric) { lastPoseAt=now; lastValidMetricAt=now; updateRepDetection(metric,now); }
+              else if (selectedExercise !== "curl" && lastValidMetricAt && now-lastValidMetricAt > 1500) {
+                // Keep reps, but release a stale half-rep state after sustained low landmark confidence.
+                movementPhase = "idle"; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null;
+              }
             } else {
               poseVisible=false;
               ctx.clearRect(0,0,canvas.width,canvas.height);

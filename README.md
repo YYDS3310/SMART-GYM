@@ -94,7 +94,7 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - Change the setting while the camera is stopped; restart the camera to apply it. Video remains processed locally on the device.
 
 
-## V1.9.9 — Simplified Pose Detection & Recovery
+## V1.9.10 — Simplified Pose Detection & Recovery
 - Removed the experimental Body Tracking Lock option and all multi-person tracking heuristics. The app returns to one-person Pose Landmarker mode.
 - Mobile inference is throttled to approximately 15 FPS to reduce sustained GPU/thermal load.
 - Pose detection confidence thresholds were modestly relaxed to help reacquire a visible body.
@@ -102,3 +102,10 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - If the body has been missing for more than 4.5 seconds after previously being detected, the Pose Landmarker is recreated to reset its internal tracking state.
 - Repeated inference errors trigger a model restart; after GPU errors, the restart uses CPU delegate as a stability fallback. Rep totals and completed-set history are retained.
 - This recovery can address lost tracking and recoverable inference errors. It cannot recover from a browser tab or main thread that is completely frozen by the browser/OS.
+
+
+## V1.9.10 Rep-state recovery update
+- Removed optional Body Tracking Lock (single-person pose mode remains).
+- Bicep Curl no longer requires reaching the strict hold zone to complete a valid rep; hold timing still starts only at the stable top position.
+- Brief low-confidence landmark gaps no longer immediately interrupt the curl state; sustained gaps reset only the incomplete movement state, preserving completed reps.
+- Other exercise state machines release stale half-rep state after sustained invalid metrics.
