@@ -8,10 +8,10 @@ const STORAGE_KEY = "smartgym-workout-history-v1";
 const SETTINGS_KEY = "smartgym-exercise-settings-v1";
 
 const exerciseConfig = {
-  curl: { name: "Bicep Curl", guide: "Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.", metric: "elbow", top: 65, bottom: 150, start: "extended" },
-  press: { name: "Shoulder Press", guide: "Face the camera with your full body visible. Begin with hands near shoulder height, then press overhead and return under control.", metric: "wristHeight", top: 0.20, bottom: -0.02, start: "down" },
+  curl: { name: "Bicep Curl", guide: "Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.", metric: "elbow", top: 78, bottom: 142, start: "extended" },
+  press: { name: "Shoulder Press", guide: "Face the camera with your full body visible. Begin with hands near shoulder height, then press overhead and return under control.", metric: "wristHeight", top: 0.15, bottom: 0.015, start: "down" },
   squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" },
-  chest: { name: "Chest Press", guide: "Choose your chest press variation and follow its camera-position guide.", metric: "chestElbow", top: 145, bottom: 105, start: "bent" }
+  chest: { name: "Chest Press", guide: "Choose your chest press variation and follow its camera-position guide.", metric: "chestElbow", top: 138, bottom: 112, start: "bent" }
 };
 
 const exercisePresets = {
@@ -30,19 +30,19 @@ const chestVariants = {
   machine: {
     name: "Machine Chest Press",
     guide: "Sit in the machine as you normally train. Place the phone 30–45° to your front-side, around chest height. Keep the near-side shoulder, elbow and wrist visible. Start with elbows bent, press forward, then return under control.",
-    top: 145, bottom: 105,
+    top: 138, bottom: 112,
     camera: "Camera: front-side 30–45° · chest height · show shoulder, elbow and wrist."
   },
   dumbbell: {
     name: "Dumbbell Bench Press",
     guide: "Lie on the bench with dumbbells. Place the phone beside the bench at about chest height, showing your near-side shoulder, elbow and wrist. Keep the near arm visible as you lower the dumbbells and press them up.",
-    top: 150, bottom: 100,
+    top: 140, bottom: 110,
     camera: "Camera: side view · about bench/chest height · keep the near arm visible."
   },
   barbell: {
     name: "Barbell Bench Press",
     guide: "Lie on the bench with the barbell. Place the phone beside the bench, slightly toward the foot end if needed, at about chest height. Keep your near-side shoulder, elbow and wrist visible; the bar may hide the wrist, so adjust the angle until the arm landmarks are clear.",
-    top: 150, bottom: 100,
+    top: 140, bottom: 110,
     camera: "Camera: side view · chest height · avoid the bar blocking the near elbow or wrist."
   }
 };
@@ -74,6 +74,11 @@ let restDuration = 60;
 let lastPoseAt = 0;
 let poseVisible = false;
 let lastMetric = null;
+let repDetails = [];
+let holdStartedAt = 0;
+let currentHoldSeconds = 0;
+let repStartMetric = null;
+let repPeakMetric = null;
 let toastTimeout = null;
 let history = loadHistory();
 
@@ -92,7 +97,12 @@ function saveHistory() { localStorage.setItem(STORAGE_KEY, JSON.stringify(histor
 function renderHistory() {
   const root = $("historyList");
   if (!history.length) { root.innerHTML = '<p class="empty">Your completed sets will appear here.</p>'; return; }
-  root.innerHTML = history.slice(0, 12).map(item => `<div class="history-item"><div><strong>${escapeHtml(item.exercise)} · Set ${item.set}</strong><br><small>${new Date(item.date).toLocaleString()}</small></div><b>${item.reps} reps</b></div>`).join("");
+  root.innerHTML = history.slice(0, 12).map(item => {
+    const details = Array.isArray(item.repDetails) ? item.repDetails : [];
+    const average = details.length ? Math.round(details.reduce((sum, rep) => sum + (rep.score || 0), 0) / details.length) : null;
+    const rows = details.map((rep, index) => `<div class="rep-history-row"><span>Rep ${index + 1}</span><span>${Number(rep.holdSeconds || 0).toFixed(1)}s hold</span><b>${Math.round(rep.score || 0)}/100</b></div>`).join("");
+    return `<details class="history-set"><summary><span><strong>${escapeHtml(item.exercise)} · Set ${item.set}</strong><small>${new Date(item.date).toLocaleString()}</small></span><span class="history-set-score">${item.reps} reps${average === null ? "" : ` · ${average}/100`}</span></summary><div class="rep-history-details">${rows || '<small class="muted">No per-rep details available for this older set.</small>'}</div></details>`;
+  }).join("");
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function currentExerciseName() {
@@ -125,7 +135,7 @@ function selectExercise(key) {
   if (running) { showToast("Stop the camera before changing exercise."); return; }
   selectedExercise = key;
   document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
-  repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
+  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
   applyExerciseSettings(); updateUI();
 }
 function angle(a,b,c) {
@@ -179,6 +189,38 @@ function getMetric(lm) {
   const bodySpan = Math.max(0.15, ankle.y - shoulder.y);
   return {value:(hip.y-ankle.y)/bodySpan, confidence:visibility};
 }
+function startHold(now, metricValue) {
+  if (!holdStartedAt) holdStartedAt = now;
+  if (repPeakMetric === null) repPeakMetric = metricValue;
+  else if (selectedExercise === "curl" || selectedExercise === "chest") repPeakMetric = Math.max(repPeakMetric, metricValue);
+  else repPeakMetric = Math.max(repPeakMetric, metricValue);
+}
+function stopHold(now) {
+  const seconds = holdStartedAt ? Math.max(0, (now - holdStartedAt) / 1000) : 0;
+  holdStartedAt = 0;
+  currentHoldSeconds = seconds;
+  return seconds;
+}
+function estimateRepScore(metric, holdSeconds) {
+  // A transparent heuristic estimate, not a clinical or certified form assessment.
+  const cfg = selectedExercise === "chest" ? chestVariants[selectedChestVariant] : exerciseConfig[selectedExercise];
+  let score = 70;
+  if (selectedExercise === "curl" || selectedExercise === "chest") {
+    const span = Math.max(1, Math.abs(cfg.top - cfg.bottom));
+    const range = repPeakMetric === null ? 0 : Math.abs(repPeakMetric - cfg.bottom);
+    score = 55 + Math.min(40, (range / span) * 30);
+  } else if (selectedExercise === "press") {
+    const span = Math.max(.05, Math.abs(cfg.top - cfg.bottom));
+    const range = repPeakMetric === null ? 0 : Math.abs(repPeakMetric - cfg.bottom);
+    score = 55 + Math.min(40, (range / span) * 30);
+  } else {
+    const span = Math.max(.04, Math.abs(cfg.top - cfg.bottom));
+    const range = repPeakMetric === null ? 0 : Math.abs(repPeakMetric - cfg.bottom);
+    score = 55 + Math.min(40, (range / span) * 30);
+  }
+  // Hold duration is recorded separately and does not penalize a rep.
+  return Math.max(50, Math.min(100, Math.round(score)));
+}
 function updateRepDetection(metric, now) {
   if (phase === "complete" || !metric || !Number.isFinite(metric.value)) return;
   lastMetric = metric.value;
@@ -186,31 +228,35 @@ function updateRepDetection(metric, now) {
   if (selectedExercise === "curl") {
     // One rep: extended -> flexed -> extended. Use elbow angle with hysteresis.
     if (movementPhase === "idle" && metric.value > cfg.bottom) movementPhase = "extended";
-    if (movementPhase === "extended" && metric.value < cfg.top) movementPhase = "flexing";
+    if (movementPhase === "extended" && metric.value < cfg.top) { movementPhase = "flexing"; startHold(now, metric.value); }
+    if (movementPhase === "flexing") startHold(now, metric.value);
     if (movementPhase === "flexing" && metric.value > cfg.bottom && now-lastRepAt > 550) {
-      registerRep(now); movementPhase = "extended";
+      const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "extended"; repPeakMetric = null;
     }
   } else if (selectedExercise === "chest") {
     // Seated machine chest press: bent elbows -> extended -> bent again.
     if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "bent";
-    if (movementPhase === "bent" && metric.value > cfg.top) movementPhase = "extending";
+    if (movementPhase === "bent" && metric.value > cfg.top) { movementPhase = "extending"; startHold(now, metric.value); }
+    if (movementPhase === "extending") startHold(now, metric.value);
     if (movementPhase === "extending" && metric.value < cfg.bottom && now-lastRepAt > 650) {
-      registerRep(now); movementPhase = "bent";
+      const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "bent"; repPeakMetric = null;
     }
   } else if (selectedExercise === "press") {
     // One rep: wrists at/below shoulders -> overhead -> back down.
     if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "down";
-    if (movementPhase === "down" && metric.value > cfg.top) movementPhase = "up";
+    if (movementPhase === "down" && metric.value > cfg.top) { movementPhase = "up"; startHold(now, metric.value); }
+    if (movementPhase === "up") startHold(now, metric.value);
     if (movementPhase === "up" && metric.value < cfg.bottom && now-lastRepAt > 650) {
-      registerRep(now); movementPhase = "down";
+      const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "down"; repPeakMetric = null;
     }
   } else {
     // One rep: standing hip position -> lower hip position -> standing.
     // The normalized threshold is heuristic and camera-dependent.
     if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "standing";
-    if (movementPhase === "standing" && metric.value > cfg.top) movementPhase = "descending";
+    if (movementPhase === "standing" && metric.value > cfg.top) { movementPhase = "descending"; startHold(now, metric.value); }
+    if (movementPhase === "descending" && metric.value >= cfg.bottom + 0.01) startHold(now, metric.value);
     if (movementPhase === "descending" && metric.value < cfg.bottom && now-lastRepAt > 700) {
-      registerRep(now); movementPhase = "standing";
+      const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "standing"; repPeakMetric = null;
     }
   }
 }
@@ -283,10 +329,11 @@ function populateCameraChoices() {
   if ([...select.options].some(o=>o.value===current)) select.value=current; else select.value="auto";
 }
 
-function registerRep(now) {
+function registerRep(now, holdSeconds = 0, score = 75) {
   if (phase === "complete") return;
   if (phase === "rest") cancelRestForNewSet();
-  repCount += 1; playRepCue(); phase = "moving"; lastRepAt = now; lastPoseAt = now;
+  repCount += 1;
+  repDetails.push({ holdSeconds: Number(holdSeconds.toFixed(2)), score, time: new Date().toISOString() }); playRepCue(); phase = "moving"; lastRepAt = now; lastPoseAt = now;
   $("repCount").textContent = repCount; $("repHint").textContent = "Movement detected";
   $("detectionState").textContent = "Tracking reps";
   updateUI();
@@ -295,10 +342,10 @@ function registerRep(now) {
 function finishSet() {
   if (repCount <= 0 || phase === "rest") return;
   setCount += 1;
-  history.unshift({exercise:currentExerciseName(),set:setCount,reps:repCount,date:new Date().toISOString()});
+  history.unshift({exercise:currentExerciseName(),set:setCount,reps:repCount,repDetails:repDetails.slice(),averageScore:repDetails.length ? Math.round(repDetails.reduce((sum, rep) => sum + rep.score, 0) / repDetails.length) : null,date:new Date().toISOString()});
   saveHistory();
   playSetCompleteCue(); speak("Set complete");
-  phase = "rest"; lastSpokenCountdown = null; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
+  repDetails = []; phase = "rest"; lastSpokenCountdown = null; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
   $("timerCard").classList.add("timer-active");
   updateUI(); showToast(setCount >= targetSets ? `All ${targetSets} sets completed!` : `Set ${setCount}/${targetSets} completed · Rest started`);
   if (navigator.vibrate) navigator.vibrate([100,60,100]);
@@ -322,7 +369,7 @@ function tickRest(now) {
     tone(seconds===1?1046:760,.11,0,.11);
   }
   if (seconds <= 0) {
-    phase = setCount >= targetSets ? "complete" : "ready"; repCount = 0; movementPhase = "idle"; restDeadline = 0;
+    phase = setCount >= targetSets ? "complete" : "ready"; repCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; movementPhase = "idle"; restDeadline = 0;
     $("timerDisplay").textContent = "00:00"; $("timerCard").classList.remove("timer-active");
     updateUI(); showToast(setCount >= targetSets ? "Workout complete · Great work!" : "Rest complete · Ready for your next set");
     if (setCount < targetSets) { speak("Start"); playStartCue(); }
@@ -402,6 +449,7 @@ function loop() {
     frameCounter++;
     if (now-fpsStarted>=1000) { $("fpsStatus").textContent=`${Math.round(frameCounter*1000/(now-fpsStarted))} FPS`; frameCounter=0;fpsStarted=now; }
     tickRest(now);
+    $("holdTimerLabel").textContent = holdStartedAt ? `HOLD ${((now-holdStartedAt)/1000).toFixed(1)}s` : `LAST HOLD ${currentHoldSeconds.toFixed(1)}s`;
     $("overlayTimer").textContent = $("timerDisplay").textContent;
   }
   rafId=requestAnimationFrame(loop);
@@ -411,7 +459,7 @@ document.querySelectorAll(".exercise-card").forEach(btn=>btn.addEventListener("c
 $("chestVariant").addEventListener("change", e => {
   if (running) { showToast("Stop the camera before changing chest press type."); e.target.value = selectedChestVariant; return; }
   selectedChestVariant = e.target.value;
-  repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
+  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
   applyExerciseSettings(); updateUI();
 });
 $("customizeToggle").addEventListener("click",()=>{

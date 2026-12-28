@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="SmartGym">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-  <meta name="description" content="SmartGym local-camera workout rep counter and automatic rest timer prototype.">
+  <meta name="description" content="SmartGym local-camera workout rep counter, hold-time tracking and estimated form scoring.">
   <title>SmartGym Web</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
@@ -22,7 +22,7 @@
     </header>
 
     <section class="intro">
-      <div><p class="eyebrow">YOUR TRAINING, AUTOMATED</p><h1>Train. We’ll count.</h1><p class="sub">Place your phone in front of you. SmartGym counts your reps and starts your rest automatically.</p></div>
+      <div><p class="eyebrow">YOUR TRAINING, AUTOMATED</p><h1>Train. We’ll track every rep.</h1><p class="sub">Place your phone in front of you. SmartGym tracks reps, hold duration and estimated movement quality on your device.</p></div>
     </section>
 
     <section class="setup panel">
@@ -98,7 +98,7 @@
 
     <section class="bottom-grid">
       <div class="panel guidance"><p class="eyebrow">POSITIONING GUIDE</p><h2 id="guideTitle">Bicep Curl</h2><p id="guideText">Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.</p><ul><li>Keep your whole body in frame.</li><li>Use good lighting and avoid busy backgrounds.</li><li>Do not let equipment hide your joints.</li></ul><p class="warning-text">Prototype tip: start with slow, controlled reps. This version uses pose landmarks and simple movement rules, not a trained exercise classifier.</p></div>
-      <div class="panel history"><div class="section-heading"><div><p class="eyebrow">LOCAL HISTORY</p><h2>Workout sets</h2></div><button id="clearHistory" class="text-button">Clear</button></div><div id="historyList" class="history-list"><p class="empty">Your completed sets will appear here.</p></div></div>
+      <div class="panel history"><div class="section-heading"><div><p class="eyebrow">LOCAL HISTORY</p><h2>Workout sets & rep scores</h2></div><button id="clearHistory" class="text-button">Clear</button></div><div id="historyList" class="history-list"><p class="empty">Your completed sets will appear here.</p></div></div>
     </section>
     <footer><span>SMARTGYM WEB · PHONE EDITION</span><span>On-device camera processing</span></footer>
   </main>

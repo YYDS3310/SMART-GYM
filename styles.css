@@ -99,3 +99,16 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--green);outline
 
 /* V1.4 camera and audio controls */
 .camera-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#10161d}.camera-options .field{display:flex;flex-direction:column;gap:7px;color:var(--muted);font-size:11px;font-weight:700}.camera-options select{width:100%;min-width:0;padding:11px 9px;border:1px solid #303b47;border-radius:9px;background:#0e1319;color:#f3f6f8;font-size:12px}@media(max-width:360px){.camera-options{grid-template-columns:1fr}}
+
+/* V1.6 per-rep workout history */
+.history-set{border-bottom:1px solid var(--line);padding:10px 0}
+.history-set summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;list-style:none}
+.history-set summary::-webkit-details-marker{display:none}
+.history-set summary>span:first-child{display:grid;gap:4px}
+.history-set summary strong{font-size:12px}
+.history-set summary small,.muted{font-size:10px;color:var(--muted)}
+.history-set-score{font-size:11px;font-weight:800;color:var(--green);text-align:right}
+.rep-history-details{padding:8px 2px 0}
+.rep-history-row{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;padding:6px 0;font-size:10px;color:var(--muted);border-top:1px solid #ffffff0b}
+.rep-history-row b{color:var(--green);font-size:10px}
+#holdTimerLabel{display:block;font-size:9px;letter-spacing:1px;color:#8be6b0;font-weight:850}
