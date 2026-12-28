@@ -1,4 +1,4 @@
-import { FilesetResolver, PoseLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { FilesetResolver, PoseLandmarker, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
 const $ = (id) => document.getElementById(id);
 const video = $("camera");
@@ -50,6 +50,7 @@ const chestVariants = {
 let selectedExercise = "curl";
 let selectedChestVariant = "machine";
 let landmarker = null;
+let handLandmarker = null;
 let cameraStream = null;
 let availableFrontCameras = [];
 let audioContext = null;
@@ -71,6 +72,9 @@ let lastRepAt = 0;
 let restDeadline = 0;
 let restStartedAt = 0;
 let restDuration = 60;
+let startDeadline = 0;
+let lastReadyGestureAt = 0;
+let readyGestureLatched = false;
 let lastPoseAt = 0;
 let poseVisible = false;
 let lastMetric = null;
@@ -118,7 +122,7 @@ function updateUI() {
   $("overlaySets").textContent = `SET ${Math.min(setCount+1,targetSets)}/${targetSets}`;
   $("overlayExercise").textContent = currentExerciseName().toUpperCase();
   $("overlayTimer").textContent = $("timerDisplay").textContent;
-  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING" : "REST TIMER";
+  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GESTURE TO START EARLY" : phase === "starting" ? "GET READY" : "REST TIMER";
   $("exerciseLabel").textContent = currentExerciseName();
   $("guideTitle").textContent = currentExerciseName();
   $("guideText").textContent = currentGuide();
@@ -126,9 +130,9 @@ function updateUI() {
     $("chestVariantRow").hidden = selectedExercise !== "chest";
     $("chestVariantNote").textContent = selectedExercise === "chest" ? chestVariants[selectedChestVariant].camera : "";
   }
-  $("repHint").textContent = phase === "rest" ? "Set completed" : phase === "moving" ? "Movement detected" : "Waiting for movement";
-  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting" : phase === "moving" ? "Tracking reps" : "Ready";
-  $("timerState").textContent = phase === "rest" ? "REST IN PROGRESS" : phase === "complete" ? "WORKOUT COMPLETE" : `AUTO START AT ${targetReps} REPS`;
+  $("repHint").textContent = phase === "rest" ? "Resting · Rep detection paused" : phase === "starting" ? "Starting soon · Rep detection paused" : phase === "moving" ? "Movement detected" : "Waiting for movement";
+  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting · Detection paused" : phase === "starting" ? "Get ready · Detection paused" : phase === "moving" ? "Tracking reps" : "Ready";
+  $("timerState").textContent = phase === "rest" ? "GIVE ME FIVE TO START EARLY" : phase === "starting" ? "GET READY · STARTING IN 3" : phase === "complete" ? "WORKOUT COMPLETE" : `AUTO START AT ${targetReps} REPS`;
   $("overlayReps").textContent = `${repCount}/${targetReps}`;
 }
 function selectExercise(key) {
@@ -329,9 +333,62 @@ function populateCameraChoices() {
   if ([...select.options].some(o=>o.value===current)) select.value=current; else select.value="auto";
 }
 
+function isOpenPalm(hand) {
+  if (!hand || hand.length < 21) return false;
+  // Require the four fingers to be extended and spread from the palm; thumb can vary by camera angle.
+  const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+  const wrist = hand[0];
+  const fingers = [[8,6],[12,10],[16,14],[20,18]];
+  const extended = fingers.filter(([tip,pip]) => dist(hand[tip],wrist) > dist(hand[pip],wrist) * 1.12).length;
+  const spread = dist(hand[8],hand[20]);
+  return extended >= 3 && spread > .10;
+}
+function beginStartCountdown(now, reason = "Rest complete") {
+  if (phase !== "rest" || setCount >= targetSets) return;
+  phase = "starting"; startDeadline = now + 3000; restDeadline = 0; readyGestureLatched = true;
+  movementPhase = "idle"; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null;
+  $("timerCard").classList.remove("timer-active");
+  $("timerProgress").style.width = "0%";
+  speak(reason === "Give Me Five" ? "Ready" : "Rest complete");
+  tone(760,.12);
+  showToast(reason === "Give Me Five" ? "Ready gesture detected · Starting in 3 seconds" : "Rest complete · Starting in 3 seconds");
+  updateUI();
+}
+function tickStartCountdown(now) {
+  if (phase !== "starting") return;
+  const left = Math.max(0, startDeadline - now);
+  const seconds = Math.ceil(left / 1000);
+  $("timerDisplay").textContent = `00:0${seconds}`;
+  $("timerState").textContent = seconds > 0 ? `STARTING IN ${seconds}` : "GO!";
+  $("overlayTimer").textContent = $("timerDisplay").textContent;
+  if (seconds > 0 && lastSpokenCountdown !== seconds) {
+    lastSpokenCountdown = seconds;
+    if (audioMode === "voice") speak(String(seconds));
+    tone(seconds === 1 ? 1046 : 760,.1);
+  }
+  if (left <= 0) {
+    phase = "ready"; startDeadline = 0; lastSpokenCountdown = null; readyGestureLatched = false;
+    repCount = 0; repDetails = []; movementPhase = "idle"; lastRepAt = now;
+    $("timerDisplay").textContent = "00:00";
+    speak("Go"); playStartCue(); showToast("Workout started · Rep detection active"); updateUI();
+  }
+}
+function detectReadyGesture(now) {
+  if (phase !== "rest" || !handLandmarker || now - lastReadyGestureAt < 1200) return;
+  try {
+    const result = handLandmarker.detectForVideo(video, now);
+    const hands = result.landmarks || [];
+    const openPalm = hands.some(isOpenPalm);
+    if (openPalm && !readyGestureLatched) {
+      readyGestureLatched = true; lastReadyGestureAt = now;
+      beginStartCountdown(now, "Give Me Five");
+    }
+    if (!openPalm) readyGestureLatched = false;
+  } catch (err) { console.warn("Ready gesture detection unavailable", err); }
+}
+
 function registerRep(now, holdSeconds = 0, score = 75) {
   if (phase === "complete") return;
-  if (phase === "rest") cancelRestForNewSet();
   repCount += 1;
   repDetails.push({ holdSeconds: Number(holdSeconds.toFixed(2)), score, time: new Date().toISOString() }); playRepCue(); phase = "moving"; lastRepAt = now; lastPoseAt = now;
   $("repCount").textContent = repCount; $("repHint").textContent = "Movement detected";
@@ -369,12 +426,15 @@ function tickRest(now) {
     tone(seconds===1?1046:760,.11,0,.11);
   }
   if (seconds <= 0) {
-    phase = setCount >= targetSets ? "complete" : "ready"; repCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; movementPhase = "idle"; restDeadline = 0;
-    $("timerDisplay").textContent = "00:00"; $("timerCard").classList.remove("timer-active");
-    updateUI(); showToast(setCount >= targetSets ? "Workout complete · Great work!" : "Rest complete · Ready for your next set");
-    if (setCount < targetSets) { speak("Start"); playStartCue(); }
-    else { speak("Workout complete. Great work."); playSetCompleteCue(); }
-    if (navigator.vibrate) navigator.vibrate([250,100,250,100,450]);
+    restDeadline = 0;
+    if (setCount >= targetSets) {
+      phase = "complete"; $("timerDisplay").textContent = "00:00"; $("timerCard").classList.remove("timer-active");
+      speak("Workout complete. Great work."); playSetCompleteCue(); showToast("Workout complete · Great work!");
+      if (navigator.vibrate) navigator.vibrate([250,100,250,100,450]);
+    } else {
+      beginStartCountdown(now, "Rest complete");
+    }
+    updateUI();
   }
 }
 function playBeep() {
@@ -394,6 +454,10 @@ async function loadModel() {
     baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task", delegate: "GPU" },
     runningMode: "VIDEO", numPoses: 1,
     minPoseDetectionConfidence: .55, minPosePresenceConfidence: .5, minTrackingConfidence: .5
+  });
+  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate: "GPU" },
+    runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: .55, minHandPresenceConfidence: .5, minTrackingConfidence: .5
   });
 }
 async function startCamera() {
@@ -441,14 +505,16 @@ function loop() {
         const metric=getMetric(lm); poseVisible=!!metric;
         $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
         $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"MOVE INTO FULL VIEW";
-        if (metric) { lastPoseAt=now; updateRepDetection(metric,now); }
+        if (metric) { lastPoseAt=now; if (phase !== "rest" && phase !== "starting" && phase !== "complete") updateRepDetection(metric,now); }
       } else {
         poseVisible=false; ctx.clearRect(0,0,canvas.width,canvas.height); $("visibilityState").textContent="Not found"; $("poseStatus").textContent="FULL BODY NOT DETECTED";
       }
     } catch(err) { console.error("Pose inference error",err); }
     frameCounter++;
     if (now-fpsStarted>=1000) { $("fpsStatus").textContent=`${Math.round(frameCounter*1000/(now-fpsStarted))} FPS`; frameCounter=0;fpsStarted=now; }
+    if (phase === "rest") detectReadyGesture(now);
     tickRest(now);
+    tickStartCountdown(now);
     $("holdTimerLabel").textContent = holdStartedAt ? `HOLD ${((now-holdStartedAt)/1000).toFixed(1)}s` : `LAST HOLD ${currentHoldSeconds.toFixed(1)}s`;
     $("overlayTimer").textContent = $("timerDisplay").textContent;
   }
@@ -487,7 +553,7 @@ $("cameraLens").addEventListener("change", async e=>{
 });
 $("stopCamera").addEventListener("click",stopCamera);
 $("clearHistory").addEventListener("click",()=>{if(confirm("Clear all locally saved workout sets?")){history=[];saveHistory();showToast("Local history cleared");}});
-window.addEventListener("beforeunload",()=>{stopCamera();landmarker?.close();});
+window.addEventListener("beforeunload",()=>{stopCamera();landmarker?.close();handLandmarker?.close();});
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(err => console.warn("Service worker unavailable", err)));
 }

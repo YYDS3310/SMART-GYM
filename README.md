@@ -1,8 +1,8 @@
-# SmartGym V1.6 — Phone Edition
+# SmartGym V1.7 — Phone Edition
 
 A static, mobile-first workout assistant using on-device MediaPipe Pose Landmarker.
 
-## V1.6 updates
+## V1.7 updates
 - More permissive exercise-specific rep thresholds (still requires a detected movement cycle).
 - Hold duration is tracked during the exercise's detected hold position for curls, shoulder press, squat and chest press variations.
 - Every counted rep receives an estimated movement-quality score and hold duration.
@@ -24,3 +24,11 @@ This is a static site. Put `index.html`, `app.js`, `styles.css`, `manifest.webma
 - Build output directory: `.`
 
 The app requires HTTPS for camera access and an internet connection to load MediaPipe assets from the CDN on first use.
+
+
+## V1.7 Rest and ready activation
+- Rep detection is paused throughout the rest period and the 3-second start countdown.
+- An open-palm Give Me Five gesture can end the rest period early.
+- If no gesture is detected, the app waits for the rest timer to finish, then starts the 3-second countdown automatically.
+- Rep detection resumes only after the countdown reaches zero.
+- Hand gesture recognition uses the MediaPipe Hand Landmarker model and requires a clear, visible open palm.
