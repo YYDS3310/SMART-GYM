@@ -1,4 +1,4 @@
-import { FilesetResolver, PoseLandmarker, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+let FilesetResolver, PoseLandmarker, HandLandmarker;
 
 const $ = (id) => document.getElementById(id);
 const video = $("camera");
@@ -121,7 +121,8 @@ function updateUI() {
   $("repCount").textContent = repCount;
   $("overlayReps").textContent = `${repCount}/${targetReps}`;
   $("overlaySets").textContent = `SET ${Math.min(setCount+1,targetSets)}/${targetSets}`;
-  $("overlayExercise").textContent = currentExerciseName().toUpperCase();\n  if ($("overlaySide")) $("overlaySide").textContent = selectedExercise === "curl" ? `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}` : "BOTH SIDES";
+  $("overlayExercise").textContent = currentExerciseName().toUpperCase();
+  if ($("overlaySide")) $("overlaySide").textContent = selectedExercise === "curl" ? `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}` : "BOTH SIDES";
   $("overlayTimer").textContent = $("timerDisplay").textContent;
     if ($("overlaySide") && selectedExercise === "curl") $("overlaySide").textContent = `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}`;
   $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GESTURE TO START EARLY" : phase === "starting" ? "GET READY" : "REST TIMER";
@@ -496,6 +497,10 @@ function drawPose(landmarks) {
 }
 async function loadModel() {
   $("poseStatus").textContent = "LOADING AI MODEL…";
+  // Load MediaPipe only when the user starts the camera. A CDN/import failure must not disable the setup UI.
+  if (!FilesetResolver) {
+    ({ FilesetResolver, PoseLandmarker, HandLandmarker } = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14"));
+  }
   const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
   landmarker = await PoseLandmarker.createFromOptions(vision, {
     baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task", delegate: "GPU" },

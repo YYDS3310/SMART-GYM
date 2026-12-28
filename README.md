@@ -1,4 +1,4 @@
-# SmartGym V1.8 — Phone Edition
+# SmartGym V1.9.3 — Phone Edition
 
 A static, mobile-first workout assistant using on-device MediaPipe Pose Landmarker.
 
@@ -41,3 +41,9 @@ The app requires HTTPS for camera access and an internet connection to load Medi
 - Service worker cache version updated to v1.8.
 
 Note: single-arm selection is based on pose landmark visibility. It is an estimate and should be tested with the phone framing the working arm clearly.
+
+
+## V1.9.3 UI startup fix
+- MediaPipe is now loaded only after the user presses Start Camera.
+- A MediaPipe CDN/import failure will no longer prevent exercise selection, customization, settings, and history controls from initializing.
+- Service worker cache version updated to v1.9.3.
