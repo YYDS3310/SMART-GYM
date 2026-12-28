@@ -51,6 +51,13 @@ let selectedExercise = "curl";
 let selectedChestVariant = "machine";
 let landmarker = null;
 let handLandmarker = null;
+let visionTaskRunner = null;
+let poseDelegate = "GPU";
+let poseRecoveryInProgress = false;
+let poseInferenceErrors = 0;
+let lastPoseSeenAt = 0;
+let lastPoseRecoveryAt = 0;
+let lastPoseInferenceAt = 0;
 let cameraStream = null;
 let availableFrontCameras = [];
 let audioContext = null;
@@ -58,8 +65,6 @@ let audioUnlocked = false;
 let lastSpokenCountdown = null;
 let selectedCameraId = "auto";
 let audioMode = localStorage.getItem("smartgym-audio-mode-v1") || "voice";
-let bodyTrackingLockEnabled = localStorage.getItem("smartgym-body-tracking-lock-v1") === "true";
-let lockedPersonTrack = null;
 let running = false;
 let rafId = null;
 let lastVideoTime = -1;
@@ -584,76 +589,59 @@ function drawPose(landmarks) {
   for (const [a,b] of links) { const p=landmarks[a],q=landmarks[b]; if ((p.visibility??1)>.45&&(q.visibility??1)>.45) {ctx.beginPath();ctx.moveTo(p.x*w,p.y*h);ctx.lineTo(q.x*w,q.y*h);ctx.stroke();} }
   for (let i=11;i<=32;i++) {const p=landmarks[i]; if ((p.visibility??1)>.5) {ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w*.005),0,Math.PI*2);ctx.fill();}}
 }
-function poseTrackFeatures(landmarks) {
-  const ids = [11,12,23,24,13,14,15,16,25,26,27,28];
-  const visible = ids.map(i => landmarks[i]).filter(p => p && (p.visibility ?? 1) >= .35);
-  const core = [11,12,23,24].map(i => landmarks[i]);
-  if (core.some(p => !p || (p.visibility ?? 1) < .35)) return null;
-  const center = {
-    x: (core[0].x + core[1].x + core[2].x + core[3].x) / 4,
-    y: (core[0].y + core[1].y + core[2].y + core[3].y) / 4
-  };
-  if (!visible.length) return null;
-  const ys = visible.map(p => p.y);
-  const height = Math.max(.08, Math.max(...ys) - Math.min(...ys));
-  return { center, height };
+async function createPoseModel(delegate = poseDelegate) {
+  if (!visionTaskRunner) throw new Error("Vision runtime is not ready");
+  return PoseLandmarker.createFromOptions(visionTaskRunner, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task", delegate },
+    runningMode: "VIDEO", numPoses: 1,
+    minPoseDetectionConfidence: .50, minPosePresenceConfidence: .45, minTrackingConfidence: .45
+  });
 }
-function chooseTrackedPose(poses) {
-  const candidates = poses.map(landmarks => ({ landmarks, track: poseTrackFeatures(landmarks) })).filter(x => x.track);
-  if (!candidates.length) return null;
-  if (!lockedPersonTrack) {
-    // Initial lock: prefer the largest, reasonably centered visible body.
-    candidates.sort((a,b) => {
-      const score = x => x.track.height - Math.abs(x.track.center.x - .5) * .18;
-      return score(b) - score(a);
-    });
-    lockedPersonTrack = { ...candidates[0].track };
-    return candidates[0].landmarks;
-  }
-  let best = null, bestScore = Infinity;
-  for (const candidate of candidates) {
-    const dx = candidate.track.center.x - lockedPersonTrack.center.x;
-    const dy = candidate.track.center.y - lockedPersonTrack.center.y;
-    const distance = Math.hypot(dx, dy);
-    const scaleChange = Math.abs(candidate.track.height - lockedPersonTrack.height) / Math.max(.08, lockedPersonTrack.height);
-    // Reject distant bodies instead of silently switching to someone walking behind.
-    if (distance > .24 || scaleChange > .85) continue;
-    const score = distance + scaleChange * .07;
-    if (score < bestScore) { best = candidate; bestScore = score; }
-  }
-  if (!best) return null;
-  lockedPersonTrack = {
-    center: {
-      x: lockedPersonTrack.center.x * .68 + best.track.center.x * .32,
-      y: lockedPersonTrack.center.y * .68 + best.track.center.y * .32
-    },
-    height: lockedPersonTrack.height * .72 + best.track.height * .28
-  };
-  return best.landmarks;
-}
-
 async function loadModel() {
   $("poseStatus").textContent = "LOADING AI MODEL…";
-  // Load MediaPipe only when the user starts the camera. A CDN/import failure must not disable the setup UI.
+  // MediaPipe is loaded only after the user starts the camera; UI remains usable if the CDN is unavailable.
   if (!FilesetResolver) {
     ({ FilesetResolver, PoseLandmarker, HandLandmarker } = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14"));
   }
-  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
-  landmarker = await PoseLandmarker.createFromOptions(vision, {
-    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task", delegate: "GPU" },
-    runningMode: "VIDEO", numPoses: bodyTrackingLockEnabled ? 3 : 1,
-    minPoseDetectionConfidence: .55, minPosePresenceConfidence: .5, minTrackingConfidence: .5
-  });
-  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+  visionTaskRunner = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  landmarker = await createPoseModel(poseDelegate);
+  handLandmarker = await HandLandmarker.createFromOptions(visionTaskRunner, {
     baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate: "GPU" },
     runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: .55, minHandPresenceConfidence: .5, minTrackingConfidence: .5
   });
+}
+async function recoverPoseModel(reason, useCpuFallback = false) {
+  const now = performance.now();
+  if (!running || poseRecoveryInProgress || now - lastPoseRecoveryAt < 12000) return;
+  poseRecoveryInProgress = true;
+  lastPoseRecoveryAt = now;
+  $("poseStatus").textContent = useCpuFallback ? "RESTARTING AI · STABILITY MODE…" : "REACQUIRING BODY…";
+  poseVisible = false;
+  movementPhase = "idle";
+  holdStartedAt = 0;
+  currentHoldSeconds = 0;
+  curlArmState.left.holdStartedAt = 0; curlArmState.left.holdCandidateAt = 0;
+  curlArmState.right.holdStartedAt = 0; curlArmState.right.holdCandidateAt = 0;
+  try {
+    landmarker?.close();
+    landmarker = null;
+    if (useCpuFallback) poseDelegate = "CPU";
+    landmarker = await createPoseModel(poseDelegate);
+    poseInferenceErrors = 0;
+    lastPoseSeenAt = 0;
+    lastVideoTime = -1;
+    $("poseStatus").textContent = "AI READY · LOOKING FOR FULL BODY";
+  } catch (err) {
+    console.error("Pose model recovery failed", reason, err);
+    $("poseStatus").textContent = "AI RESTART FAILED · TAP STOP AND RETRY";
+  } finally {
+    poseRecoveryInProgress = false;
+  }
 }
 async function startCamera() {
   if (!window.isSecureContext) { showToast("Camera requires HTTPS or localhost."); return; }
   try {
     $("startCamera").disabled = true; $("startCamera").textContent = "Opening camera…";
-    lockedPersonTrack = null;
     await openPreferredCamera();
     video.muted = true; video.autoplay = true; video.playsInline = true;
     video.setAttribute("playsinline", ""); video.setAttribute("autoplay", ""); video.setAttribute("muted", "");
@@ -665,7 +653,7 @@ async function startCamera() {
     $("poseStatus").textContent="LIVE PREVIEW · LOADING AI"; $("startCamera").textContent="Loading AI model…"; $("stopCamera").disabled=false;
     showToast("Camera preview is live. AI is loading on this phone.");
     if (!landmarker) await loadModel();
-    running = true; lastVideoTime=-1; fpsStarted=performance.now(); frameCounter=0;
+    running = true; lastVideoTime=-1; fpsStarted=performance.now(); frameCounter=0; lastPoseSeenAt=0; lastPoseRecoveryAt=0; poseInferenceErrors=0; lastPoseInferenceAt=0;
     $("cameraStatus").textContent="CAMERA LIVE"; $("poseStatus").textContent="LOOKING FOR FULL BODY"; $("startCamera").textContent="Camera running";
     updateUI(); loop();
   } catch (err) {
@@ -676,7 +664,7 @@ async function startCamera() {
   }
 }
 function stopCamera() {
-  running=false; if (rafId) cancelAnimationFrame(rafId); rafId=null;
+  running=false; poseRecoveryInProgress=false; if (rafId) cancelAnimationFrame(rafId); rafId=null;
   if (cameraStream) cameraStream.getTracks().forEach(t=>t.stop()); cameraStream=null; video.srcObject=null;
   ctx.clearRect(0,0,canvas.width,canvas.height); $("cameraPlaceholder").style.display="flex";
   $("cameraStatus").textContent="CAMERA OFF"; $("cameraStatus").className="status neutral";
@@ -689,24 +677,41 @@ function loop() {
     lastVideoTime = video.currentTime;
     const now = performance.now();
     if (!["rest", "starting", "complete", "selecting"].includes(phase)) {
-      try {
-        const result = landmarker.detectForVideo(video, now);
-        const poses = result.landmarks || [];
-        const lm = bodyTrackingLockEnabled ? chooseTrackedPose(poses) : (poses[0] || null);
-        if (lm) {
-          drawPose(lm);
-          const metric=getMetric(lm); poseVisible=!!metric;
-          $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
-          $("poseStatus").textContent=metric?(bodyTrackingLockEnabled?"BODY LOCKED · TRACKING YOU":"POSE TRACKED · MOVE THROUGH FULL RANGE"):"MOVE INTO FULL VIEW";
-          if (selectedExercise === "curl") {
-            const arms = getCurlArmMetrics(lm);
-            if (arms.left || arms.right) { lastPoseAt=now; updateCurlArm("left",arms.left,now); updateCurlArm("right",arms.right,now); }
-          } else if (metric) { lastPoseAt=now; updateRepDetection(metric,now); }
-        } else {
-          poseVisible=false; ctx.clearRect(0,0,canvas.width,canvas.height); $("visibilityState").textContent="Not found";
-          $("poseStatus").textContent=bodyTrackingLockEnabled && lockedPersonTrack ? "TARGET LOST · RETURN TO YOUR POSITION" : "FULL BODY NOT DETECTED";
+      // Throttle inference to a steady ~15 FPS on mobile Safari to reduce thermal/GPU stalls.
+        if (!poseRecoveryInProgress && now - lastPoseInferenceAt >= 66) {
+          lastPoseInferenceAt = now;
+          try {
+            const result = landmarker.detectForVideo(video, now);
+            poseInferenceErrors = 0;
+            const lm = result.landmarks?.[0] || null;
+            if (lm) {
+              lastPoseSeenAt = now;
+              drawPose(lm);
+              const metric=getMetric(lm); poseVisible=!!metric;
+              $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
+              $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"BODY PARTIALLY VISIBLE · ADJUST POSITION";
+              if (selectedExercise === "curl") {
+                const arms = getCurlArmMetrics(lm);
+                if (arms.left || arms.right) { lastPoseAt=now; updateCurlArm("left",arms.left,now); updateCurlArm("right",arms.right,now); }
+              } else if (metric) { lastPoseAt=now; updateRepDetection(metric,now); }
+            } else {
+              poseVisible=false;
+              ctx.clearRect(0,0,canvas.width,canvas.height);
+              $("visibilityState").textContent="Not found";
+              $("poseStatus").textContent="BODY NOT VISIBLE · STEP BACK INTO VIEW";
+              // Do not let an incomplete movement carry across a tracking gap.
+              movementPhase = "idle"; holdStartedAt = 0; currentHoldSeconds = 0;
+              curlArmState.left.phase = "idle"; curlArmState.left.holdStartedAt = 0; curlArmState.left.holdCandidateAt = 0;
+              curlArmState.right.phase = "idle"; curlArmState.right.holdStartedAt = 0; curlArmState.right.holdCandidateAt = 0;
+              if (lastPoseSeenAt && now - lastPoseSeenAt > 4500) recoverPoseModel("body not reacquired after 4.5 seconds");
+            }
+          } catch(err) {
+            poseInferenceErrors++;
+            console.error("Pose inference error",err);
+            $("poseStatus").textContent="AI RECONNECTING… KEEP YOUR BODY IN VIEW";
+            if (poseInferenceErrors >= 2) recoverPoseModel("repeated inference errors", poseDelegate === "GPU");
+          }
         }
-      } catch(err) { console.error("Pose inference error",err); }
     } else if (phase === "rest") {
       $("poseStatus").textContent = "RESTING · POSE DETECTION PAUSED";
     } else if (phase === "complete" || phase === "selecting") {
@@ -760,21 +765,6 @@ $("audioMode").addEventListener("change", e=>{ audioMode=e.target.value; applyAu
 $("cameraLens").addEventListener("change", async e=>{
   selectedCameraId=e.target.value;
   if(running || cameraStream){ showToast("Stop the camera, then restart to change lens."); return; }
-});
-$("bodyTrackingLock").checked = bodyTrackingLockEnabled;
-$("bodyTrackingLock").addEventListener("change", e=>{
-  if (running || cameraStream) {
-    e.target.checked = bodyTrackingLockEnabled;
-    showToast("Stop the camera before changing Body Tracking Lock.");
-    return;
-  }
-  bodyTrackingLockEnabled = e.target.checked;
-  localStorage.setItem("smartgym-body-tracking-lock-v1", String(bodyTrackingLockEnabled));
-  lockedPersonTrack = null;
-  // Recreate Pose Landmarker on the next camera start so numPoses reflects the new setting.
-  landmarker?.close();
-  landmarker = null;
-  showToast(bodyTrackingLockEnabled ? "Body Tracking Lock enabled · multi-person tracking is experimental." : "Body Tracking Lock disabled.");
 });
 $("stopCamera").addEventListener("click",stopCamera);
 $("clearHistory").addEventListener("click",()=>{if(confirm("Clear all locally saved workout sets?")){history=[];saveHistory();showToast("Local history cleared");}});

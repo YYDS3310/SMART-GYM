@@ -92,3 +92,13 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - If the selected target cannot be matched nearby, rep counting is paused rather than automatically switching to a distant person. The camera status asks the user to return to the original position.
 - This is an experimental heuristic tracker, not a persistent identity tracker or face recognition. It can still lose the target or confuse people who overlap or cross very close together.
 - Change the setting while the camera is stopped; restart the camera to apply it. Video remains processed locally on the device.
+
+
+## V1.9.9 — Simplified Pose Detection & Recovery
+- Removed the experimental Body Tracking Lock option and all multi-person tracking heuristics. The app returns to one-person Pose Landmarker mode.
+- Mobile inference is throttled to approximately 15 FPS to reduce sustained GPU/thermal load.
+- Pose detection confidence thresholds were modestly relaxed to help reacquire a visible body.
+- If the body disappears, the UI now shows a clear recovery prompt, clears incomplete movement/hold state to prevent false reps, and keeps the camera loop alive.
+- If the body has been missing for more than 4.5 seconds after previously being detected, the Pose Landmarker is recreated to reset its internal tracking state.
+- Repeated inference errors trigger a model restart; after GPU errors, the restart uses CPU delegate as a stability fallback. Rep totals and completed-set history are retained.
+- This recovery can address lost tracking and recoverable inference errors. It cannot recover from a browser tab or main thread that is completely frozen by the browser/OS.
