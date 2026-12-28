@@ -111,6 +111,9 @@ function updatePresetSummary() { $("presetSummary").textContent=`${targetReps} r
 function saveHistory() { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 50))); renderHistory(); }
 function renderHistory() {
   const root = $("historyList");
+  // History refreshes must never move the page while the camera/pose loop is active.
+  const pageScrollY = window.scrollY;
+  const historyScrollTop = root.scrollTop;
   if (!history.length) { root.innerHTML = '<p class="empty">Your completed sets will appear here.</p>'; return; }
   root.innerHTML = history.slice(0, 12).map(item => {
     const details = Array.isArray(item.repDetails) ? item.repDetails : [];
@@ -118,6 +121,8 @@ function renderHistory() {
     const rows = details.map((rep, index) => `<div class="rep-history-row"><span>Rep ${index + 1}${rep.side ? ` · ${rep.side.toUpperCase()}` : ""}</span><span>${Number(rep.holdSeconds || 0).toFixed(1)}s hold</span><b>${Math.round(rep.score || 0)}/100</b></div>`).join("");
     return `<details class="history-set"><summary><span><strong>${escapeHtml(item.exercise)} · Set ${item.set}</strong><small>${new Date(item.date).toLocaleString()}</small></span><span class="history-set-score">${item.reps} reps${average === null ? "" : ` · ${average}/100`}</span></summary><div class="rep-history-details">${rows || '<small class="muted">No per-rep details available for this older set.</small>'}</div></details>`;
   }).join("");
+  root.scrollTop = historyScrollTop;
+  if (Math.abs(window.scrollY - pageScrollY) > 1) window.scrollTo({ top: pageScrollY, left: 0, behavior: "instant" });
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function currentExerciseName() {

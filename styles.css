@@ -130,3 +130,10 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--green);outline
 #overlayMovementType{color:#ffd98b;font-weight:900;white-space:nowrap}
 @media(max-width:600px){.gesture-alert{padding:17px 14px;border-radius:17px}.camera-overlay-hints{flex-wrap:wrap}.camera-overlay-hints #overlayMovementType{font-size:8px}}
 
+
+
+/* V1.9.11: prevent workout-history updates from shifting the live camera layout */
+html, body, .app-shell, .history, #historyList { overflow-anchor: none; }
+.history-list { height: 190px; min-height: 190px; max-height: 190px; overflow-y: auto; }
+.camera-frame { contain: layout paint; flex: none; }
+.camera-frame video, .camera-frame canvas { display: block; }
