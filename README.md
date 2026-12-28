@@ -75,3 +75,20 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - Give Me Five exit confirmation window is now 3 seconds. If no second open-palm gesture is detected before the deadline, the confirmation is cancelled and the previous workout phase resumes.
 - A large hand icon and centered in-camera alert show when Give Me Five is detected; the exit-confirmation prompt remains visible during the 3-second window.
 - Shoulder Press / Fly mode now estimates the movement subtype from elbow-angle pattern: more-flexed reps are labelled Shoulder Press; consistently open-elbow reps are labelled Shoulder Fly. This is a heuristic estimate, not a guaranteed exercise classifier, and needs real-world testing.
+
+
+## V1.9.7 — Non-blocking Give Me Five confirmation
+
+- The first open-palm gesture during an active exercise now starts a 3-second confirmation window without changing the workout phase or pausing pose detection.
+- Rep counting and normal exercise tracking continue during this window.
+- A second distinct open-palm gesture (hand must close and reopen) within 3 seconds confirms exit and opens exercise selection.
+- If no second gesture is detected before the 3-second deadline, the pending exit request is cancelled automatically and the workout continues.
+- The service-worker cache name is bumped to v1-9-7.
+
+
+## V1.9.8 — Optional Body Tracking Lock
+- Added an optional Body Tracking Lock setting in Camera Options. It is off by default to preserve the existing single-pose behavior.
+- When enabled, MediaPipe Pose Landmarker requests up to three poses and selects an initial visible body, then attempts to keep tracking the same torso location and scale.
+- If the selected target cannot be matched nearby, rep counting is paused rather than automatically switching to a distant person. The camera status asks the user to return to the original position.
+- This is an experimental heuristic tracker, not a persistent identity tracker or face recognition. It can still lose the target or confuse people who overlap or cross very close together.
+- Change the setting while the camera is stopped; restart the camera to apply it. Video remains processed locally on the device.
