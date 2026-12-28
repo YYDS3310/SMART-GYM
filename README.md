@@ -29,6 +29,15 @@ V1.4 adds best-effort front-camera selection and audio/voice workout cues on top
 ## Important limitations
 - Wide-angle availability must be confirmed on the actual iPhone 18 Pro in Safari. A Photo app zoom/framing option does not guarantee Safari exposes the same lens.
 - Pose counting remains a prototype using heuristic movement thresholds. Test with slow controlled reps and verify counts.
+
+
+Copyright © 2026 YYDS3310.
+All Rights Reserved.
+
+SmartGym is a proprietary software project.
+No permission is granted to copy, modify,
+distribute, or commercially use this software
+without prior written permission.
 - Keep Safari/PWA in the foreground; iOS can suspend camera processing when backgrounded or locked.
 - MediaPipe assets are downloaded from their public CDN/model host when needed.
 
