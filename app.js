@@ -8,7 +8,7 @@ const STORAGE_KEY = "smartgym-workout-history-v1";
 const SETTINGS_KEY = "smartgym-exercise-settings-v1";
 
 const exerciseConfig = {
-  curl: { name: "Bicep Curl", guide: "Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.", metric: "elbow", top: 78, bottom: 142, start: "extended" },
+  curl: { name: "Bicep Curl", guide: "Face the camera with shoulders, elbows and wrists visible. SmartGym tracks left and right arms independently; curl one arm or alternate arms through a comfortable range.", metric: "elbow", top: 78, bottom: 142, start: "extended" },
   press: { name: "Shoulder Press", guide: "Face the camera with your full body visible. Begin with hands near shoulder height, then press overhead and return under control.", metric: "wristHeight", top: 0.15, bottom: 0.015, start: "down" },
   squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" },
   chest: { name: "Chest Press", guide: "Choose your chest press variation and follow its camera-position guide.", metric: "chestElbow", top: 138, bottom: 112, start: "bent" }
@@ -104,7 +104,7 @@ function renderHistory() {
   root.innerHTML = history.slice(0, 12).map(item => {
     const details = Array.isArray(item.repDetails) ? item.repDetails : [];
     const average = details.length ? Math.round(details.reduce((sum, rep) => sum + (rep.score || 0), 0) / details.length) : null;
-    const rows = details.map((rep, index) => `<div class="rep-history-row"><span>Rep ${index + 1}</span><span>${Number(rep.holdSeconds || 0).toFixed(1)}s hold</span><b>${Math.round(rep.score || 0)}/100</b></div>`).join("");
+    const rows = details.map((rep, index) => `<div class="rep-history-row"><span>Rep ${index + 1}${rep.side ? ` · ${rep.side.toUpperCase()}` : ""}</span><span>${Number(rep.holdSeconds || 0).toFixed(1)}s hold</span><b>${Math.round(rep.score || 0)}/100</b></div>`).join("");
     return `<details class="history-set"><summary><span><strong>${escapeHtml(item.exercise)} · Set ${item.set}</strong><small>${new Date(item.date).toLocaleString()}</small></span><span class="history-set-score">${item.reps} reps${average === null ? "" : ` · ${average}/100`}</span></summary><div class="rep-history-details">${rows || '<small class="muted">No per-rep details available for this older set.</small>'}</div></details>`;
   }).join("");
 }
@@ -120,8 +120,9 @@ function updateUI() {
   $("repCount").textContent = repCount;
   $("overlayReps").textContent = `${repCount}/${targetReps}`;
   $("overlaySets").textContent = `SET ${Math.min(setCount+1,targetSets)}/${targetSets}`;
-  $("overlayExercise").textContent = currentExerciseName().toUpperCase();
+  $("overlayExercise").textContent = currentExerciseName().toUpperCase();\n  if ($("overlaySide")) $("overlaySide").textContent = selectedExercise === "curl" ? `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}` : "BOTH SIDES";
   $("overlayTimer").textContent = $("timerDisplay").textContent;
+    if ($("overlaySide") && selectedExercise === "curl") $("overlaySide").textContent = `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}`;
   $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GESTURE TO START EARLY" : phase === "starting" ? "GET READY" : "REST TIMER";
   $("exerciseLabel").textContent = currentExerciseName();
   $("guideTitle").textContent = currentExerciseName();
@@ -139,7 +140,7 @@ function selectExercise(key) {
   if (running) { showToast("Stop the camera before changing exercise."); return; }
   selectedExercise = key;
   document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
-  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
+  repCount = 0; setCount = 0; repDetails = []; curlArmState = { left: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 }, right: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 } }; holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
   applyExerciseSettings(); updateUI();
 }
 function angle(a,b,c) {
@@ -150,6 +151,49 @@ function angle(a,b,c) {
   return Math.acos(Math.max(-1,Math.min(1,dot/mag))) * 180 / Math.PI;
 }
 function midpoint(a,b) { return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2,visibility:Math.min(a.visibility??1,b.visibility??1)}; }
+function getCurlArmMetrics(lm) {
+  const point = i => lm[i];
+  const result = {};
+  for (const [side, ids] of Object.entries({ left:[11,13,15], right:[12,14,16] })) {
+    const pts = ids.map(point);
+    const visibility = Math.min(...pts.map(p => p.visibility ?? 1));
+    result[side] = visibility < .38 ? null : { value: angle(pts[0], pts[1], pts[2]), confidence: visibility, side };
+  }
+  return result;
+}
+function updateCurlArm(side, metric, now) {
+  if (!metric) return;
+  const state = curlArmState[side];
+  // Partial-range tolerant thresholds; each arm is tracked independently.
+  const bottom = 150, top = 112, holdExit = 128;
+  if (state.phase === "idle" && metric.value > bottom) state.phase = "extended";
+  if (state.phase === "extended" && metric.value < 138) {
+    state.phase = "flexing"; state.peak = metric.value; state.holdStartedAt = 0;
+  }
+  if (state.phase === "flexing") {
+    state.peak = state.peak === null ? metric.value : Math.min(state.peak, metric.value);
+    if (metric.value <= top) { state.phase = "holding"; state.holdStartedAt = now; }
+  }
+  if (state.phase === "holding") {
+    state.peak = state.peak === null ? metric.value : Math.min(state.peak, metric.value);
+    if (metric.value > holdExit) {
+      const held = state.holdStartedAt ? Math.max(0, (now-state.holdStartedAt)/1000) : 0;
+      state.holdStartedAt = 0; state.phase = "lowering"; state.lastHoldSeconds = held; currentHoldSeconds = held;
+    }
+  }
+  if (state.phase === "lowering" && metric.value > bottom && now - lastRepAt > 400) {
+    state.reps += 1;
+    const range = state.peak === null ? 0 : Math.max(0, Math.min(1, (bottom-state.peak)/(bottom-top)));
+    const score = Math.max(50, Math.min(100, Math.round(55 + range * 40)));
+    registerRep(now, state.lastHoldSeconds || 0, score, side);
+    state.phase = "extended"; state.peak = null; state.lastHoldSeconds = 0;
+  }
+}
+function getLiveHoldStartedAt() {
+  if (selectedExercise !== "curl") return holdStartedAt;
+  const starts = [curlArmState.left.holdStartedAt, curlArmState.right.holdStartedAt].filter(Boolean);
+  return starts.length ? Math.max(...starts) : 0;
+}
 function getMetric(lm) {
   const L = (i) => lm[i];
   const minVis = (...pts) => Math.min(...pts.map(p => p.visibility ?? 1));
@@ -361,6 +405,7 @@ function tickStartCountdown(now) {
   $("timerDisplay").textContent = `00:0${seconds}`;
   $("timerState").textContent = seconds > 0 ? `STARTING IN ${seconds}` : "GO!";
   $("overlayTimer").textContent = $("timerDisplay").textContent;
+    if ($("overlaySide") && selectedExercise === "curl") $("overlaySide").textContent = `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}`;
   if (seconds > 0 && lastSpokenCountdown !== seconds) {
     lastSpokenCountdown = seconds;
     if (audioMode === "voice") speak(String(seconds));
@@ -387,10 +432,10 @@ function detectReadyGesture(now) {
   } catch (err) { console.warn("Ready gesture detection unavailable", err); }
 }
 
-function registerRep(now, holdSeconds = 0, score = 75) {
+function registerRep(now, holdSeconds = 0, score = 75, side = null) {
   if (phase === "complete") return;
   repCount += 1;
-  repDetails.push({ holdSeconds: Number(holdSeconds.toFixed(2)), score, time: new Date().toISOString() }); playRepCue(); phase = "moving"; lastRepAt = now; lastPoseAt = now;
+  repDetails.push({ holdSeconds: Number(holdSeconds.toFixed(2)), score, side, time: new Date().toISOString() }); playRepCue(); phase = "moving"; lastRepAt = now; lastPoseAt = now;
   $("repCount").textContent = repCount; $("repHint").textContent = "Movement detected";
   $("detectionState").textContent = "Tracking reps";
   updateUI();
@@ -401,6 +446,7 @@ function finishSet() {
   setCount += 1;
   history.unshift({exercise:currentExerciseName(),set:setCount,reps:repCount,repDetails:repDetails.slice(),averageScore:repDetails.length ? Math.round(repDetails.reduce((sum, rep) => sum + rep.score, 0) / repDetails.length) : null,date:new Date().toISOString()});
   saveHistory();
+  if (selectedExercise === "curl") curlArmState = { left: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 }, right: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 } };
   playSetCompleteCue(); speak("Set complete");
   repDetails = []; phase = "rest"; lastSpokenCountdown = null; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
   $("timerCard").classList.add("timer-active");
@@ -505,7 +551,12 @@ function loop() {
         const metric=getMetric(lm); poseVisible=!!metric;
         $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
         $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"MOVE INTO FULL VIEW";
-        if (metric) { lastPoseAt=now; if (phase !== "rest" && phase !== "starting" && phase !== "complete") updateRepDetection(metric,now); }
+        if (phase !== "rest" && phase !== "starting" && phase !== "complete") {
+          if (selectedExercise === "curl") {
+            const arms = getCurlArmMetrics(lm);
+            if (arms.left || arms.right) { lastPoseAt=now; updateCurlArm("left",arms.left,now); updateCurlArm("right",arms.right,now); }
+          } else if (metric) { lastPoseAt=now; updateRepDetection(metric,now); }
+        }
       } else {
         poseVisible=false; ctx.clearRect(0,0,canvas.width,canvas.height); $("visibilityState").textContent="Not found"; $("poseStatus").textContent="FULL BODY NOT DETECTED";
       }
@@ -515,8 +566,12 @@ function loop() {
     if (phase === "rest") detectReadyGesture(now);
     tickRest(now);
     tickStartCountdown(now);
-    $("holdTimerLabel").textContent = holdStartedAt ? `HOLD ${((now-holdStartedAt)/1000).toFixed(1)}s` : `LAST HOLD ${currentHoldSeconds.toFixed(1)}s`;
+    const activeHoldStartedAt = getLiveHoldStartedAt();
+    const liveHold = activeHoldStartedAt ? ((now-activeHoldStartedAt)/1000) : currentHoldSeconds;
+    if ($("holdTimerLabel")) $("holdTimerLabel").textContent = activeHoldStartedAt ? `HOLD ${liveHold.toFixed(1)}s` : `LAST HOLD ${liveHold.toFixed(1)}s`;
+    if ($("overlayHold")) $("overlayHold").textContent = activeHoldStartedAt ? `HOLD ${liveHold.toFixed(1)}s` : `${liveHold.toFixed(1)}s`;
     $("overlayTimer").textContent = $("timerDisplay").textContent;
+    if ($("overlaySide") && selectedExercise === "curl") $("overlaySide").textContent = `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}`;
   }
   rafId=requestAnimationFrame(loop);
 }

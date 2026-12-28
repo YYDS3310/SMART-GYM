@@ -119,3 +119,7 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--green);outline
 .camera-overlay-hints span:last-child{text-align:right}
 .camera-help{margin-top:12px;padding:10px 12px;border:1px solid #285340;border-radius:10px;background:#12231c;color:#a9e9c5!important;font-size:11px!important;line-height:1.5}
 @media(max-width:600px){.camera-overlay-hints{font-size:7px;gap:5px;margin-top:7px}.camera-overlay-hints span:last-child{max-width:68%}.camera-overlay-metrics strong{font-size:clamp(21px,6vw,29px)}}
+
+/* V1.9: make live hold value easy to read over the camera preview */
+.camera-overlay-metrics #overlayHold { color: #8ff0bd; font-variant-numeric: tabular-nums; }
+#overlaySide { font-weight: 800; letter-spacing: .04em; }
