@@ -79,6 +79,7 @@ let lastPoseAt = 0;
 let poseVisible = false;
 let lastMetric = null;
 let repDetails = [];
+let curlArmState = { left: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 }, right: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 } };
 let holdStartedAt = 0;
 let currentHoldSeconds = 0;
 let repStartMetric = null;
