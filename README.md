@@ -118,3 +118,10 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - Disabled browser scroll anchoring around the live app and history panel.
 - Added layout containment to the camera frame so surrounding content updates do not resize/reflow the camera region.
 - Bumped the service-worker cache version.
+
+
+## V1.9.12 – Bicep Curl Exit Button
+- Active Bicep Curl no longer listens for Give Me Five exit gestures, preventing an open palm during curls from stopping the workout.
+- A dedicated Exit Bicep Curl button appears while a curl workout is active.
+- The exit button uses a two-press confirmation within 3 seconds. Reps continue counting while confirmation is pending.
+- Give Me Five remains available during Rest to start early and after Workout Completed to choose another exercise.

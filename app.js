@@ -140,9 +140,9 @@ function updateUI() {
   if ($("overlaySide")) $("overlaySide").textContent = selectedExercise === "curl" ? `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}` : "BOTH SIDES";
   $("overlayTimer").textContent = $("timerDisplay").textContent;
     if ($("overlaySide") && selectedExercise === "curl") $("overlaySide").textContent = `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}`;
-  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GIVE ME FIVE TO START" : phase === "starting" ? "GET READY" : phase === "complete" ? "WORKOUT COMPLETE" : phase === "selecting" ? "CHOOSE NEXT EXERCISE" : exitConfirmPending ? "GIVE ME FIVE AGAIN WITHIN 3 SECONDS TO EXIT" : "REST TIMER";
+  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GIVE ME FIVE TO START" : phase === "starting" ? "GET READY" : phase === "complete" ? "WORKOUT COMPLETE" : phase === "selecting" ? "CHOOSE NEXT EXERCISE" : exitConfirmPending ? (selectedExercise === "curl" ? "PRESS EXIT AGAIN TO CONFIRM" : "GIVE ME FIVE AGAIN TO EXIT") : "REST TIMER";
   if ($("overlayInstruction")) {
-    $("overlayInstruction").textContent = phase === "rest" ? "REST: movement detection paused · Open palm to start early" : phase === "complete" ? "WORKOUT COMPLETE · Open palm to choose another exercise" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · Camera stays on" : exitConfirmPending ? "EXIT? GIVE ME FIVE AGAIN WITHIN 3 SECONDS · KEEP MOVING TO CONTINUE" : phase === "starting" ? "GET READY · Movement detection paused" : "MOVE THROUGH A CONTROLLED RANGE";
+    $("overlayInstruction").textContent = phase === "rest" ? "REST: movement detection paused · Open palm to start early" : phase === "complete" ? "WORKOUT COMPLETE · Open palm to choose another exercise" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · Camera stays on" : exitConfirmPending ? (selectedExercise === "curl" ? "EXIT? PRESS THE EXIT BUTTON AGAIN WITHIN 3 SECONDS" : "EXIT? GIVE ME FIVE AGAIN WITHIN 3 SECONDS · KEEP MOVING") : phase === "starting" ? "GET READY · Movement detection paused" : "MOVE THROUGH A CONTROLLED RANGE";
   }
   $("exerciseLabel").textContent = currentExerciseName();
   $("guideTitle").textContent = currentExerciseName();
@@ -151,9 +151,16 @@ function updateUI() {
     $("chestVariantRow").hidden = selectedExercise !== "chest";
     $("chestVariantNote").textContent = selectedExercise === "chest" ? chestVariants[selectedChestVariant].camera : "";
   }
-  $("repHint").textContent = phase === "rest" ? "Resting · Rep detection paused" : phase === "starting" ? "Starting soon · Rep detection paused" : phase === "complete" ? "Workout complete · Open palm to choose next exercise" : phase === "selecting" ? "Choose your next exercise above" : exitConfirmPending ? "Give Me Five again within 3 seconds to exit · reps continue counting" : phase === "moving" ? "Movement detected" : "Waiting for movement";
-  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting · Pose detection paused" : phase === "starting" ? "Get ready · Detection paused" : phase === "complete" ? "Workout complete · Camera ready" : phase === "selecting" ? "Select next exercise" : exitConfirmPending ? "Tracking reps · Give Me Five again within 3 seconds to exit" : phase === "moving" ? "Tracking reps" : "Ready";
-  $("timerState").textContent = phase === "rest" ? "GIVE ME FIVE TO START EARLY" : phase === "starting" ? "GET READY · STARTING IN 3" : phase === "complete" ? "OPEN PALM TO CHOOSE NEXT EXERCISE" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · CAMERA STAYS ON" : exitConfirmPending ? "GIVE ME FIVE AGAIN WITHIN 3 SECONDS TO EXIT" : `AUTO START AT ${targetReps} REPS`;
+  $("repHint").textContent = phase === "rest" ? "Resting · Rep detection paused" : phase === "starting" ? "Starting soon · Rep detection paused" : phase === "complete" ? "Workout complete · Open palm to choose next exercise" : phase === "selecting" ? "Choose your next exercise above" : exitConfirmPending ? (selectedExercise === "curl" ? "Press Confirm Exit within 3 seconds · reps continue counting" : "Give Me Five again within 3 seconds to exit · reps continue counting") : phase === "moving" ? "Movement detected" : "Waiting for movement";
+  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting · Pose detection paused" : phase === "starting" ? "Get ready · Detection paused" : phase === "complete" ? "Workout complete · Camera ready" : phase === "selecting" ? "Select next exercise" : exitConfirmPending ? (selectedExercise === "curl" ? "Tracking reps · Confirm Exit available" : "Tracking reps · Give Me Five again within 3 seconds to exit") : phase === "moving" ? "Tracking reps" : "Ready";
+  $("timerState").textContent = phase === "rest" ? "GIVE ME FIVE TO START EARLY" : phase === "starting" ? "GET READY · STARTING IN 3" : phase === "complete" ? "OPEN PALM TO CHOOSE NEXT EXERCISE" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · CAMERA STAYS ON" : exitConfirmPending ? (selectedExercise === "curl" ? "PRESS EXIT AGAIN WITHIN 3 SECONDS" : "GIVE ME FIVE AGAIN WITHIN 3 SECONDS TO EXIT") : `AUTO START AT ${targetReps} REPS`;
+  const curlExit = $("curlExitButton");
+  if (curlExit) {
+    const showCurlExit = running && selectedExercise === "curl" && (phase === "ready" || phase === "moving");
+    curlExit.hidden = !showCurlExit;
+    curlExit.textContent = exitConfirmPending && selectedExercise === "curl" ? "Confirm Exit" : "Exit Bicep Curl";
+    curlExit.setAttribute("aria-label", exitConfirmPending && selectedExercise === "curl" ? "Confirm exit Bicep Curl within three seconds" : "Request exit from Bicep Curl");
+  }
   $("overlayReps").textContent = `${repCount}/${targetReps}`;
 }
 function selectExercise(key) {
@@ -485,9 +492,31 @@ function tickStartCountdown(now) {
     speak("Go"); playStartCue(); showToast("Workout started · Rep detection active"); updateUI();
   }
 }
+function handleCurlExitButton() {
+  if (!running || selectedExercise !== "curl" || !["ready", "moving"].includes(phase)) return;
+  const now = performance.now();
+  if (exitConfirmPending && exitConfirmDeadline && now <= exitConfirmDeadline) {
+    exitConfirmPending = false;
+    exitConfirmDeadline = 0;
+    readyGestureLatched = false;
+    phase = "selecting";
+    showToast("Bicep Curl stopped. Choose another exercise or stop the camera to exit.");
+    updateUI();
+    document.querySelector(".setup")?.scrollIntoView({behavior:"smooth", block:"start"});
+    return;
+  }
+  exitConfirmPending = true;
+  exitConfirmDeadline = now + 3000;
+  showToast("Exit requested. Press Confirm Exit within 3 seconds. Reps will keep counting.");
+  updateUI();
+}
+
 function detectReadyGesture(now) {
   const gesturePhases = ["rest", "complete", "ready", "moving"];
   if (!gesturePhases.includes(phase) || !handLandmarker || now - lastReadyGestureAt < 350) return;
+  // During active Bicep Curl, an open palm is a normal part of the movement, never an exit command.
+  // Give Me Five remains enabled in Rest and Workout Completed states.
+  if (selectedExercise === "curl" && (phase === "ready" || phase === "moving")) return;
   try {
     const result = handLandmarker.detectForVideo(video, now);
     const hands = result.landmarks || [];
@@ -792,6 +821,7 @@ $("cameraLens").addEventListener("change", async e=>{
   if(running || cameraStream){ showToast("Stop the camera, then restart to change lens."); return; }
 });
 $("stopCamera").addEventListener("click",stopCamera);
+$("curlExitButton").addEventListener("click",handleCurlExitButton);
 $("clearHistory").addEventListener("click",()=>{if(confirm("Clear all locally saved workout sets?")){history=[];saveHistory();showToast("Local history cleared");}});
 window.addEventListener("beforeunload",()=>{stopCamera();landmarker?.close();handLandmarker?.close();});
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {

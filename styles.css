@@ -137,3 +137,8 @@ html, body, .app-shell, .history, #historyList { overflow-anchor: none; }
 .history-list { height: 190px; min-height: 190px; max-height: 190px; overflow-y: auto; }
 .camera-frame { contain: layout paint; flex: none; }
 .camera-frame video, .camera-frame canvas { display: block; }
+
+/* Dedicated Bicep Curl exit control */
+.exit-button{background:#4a2528;color:#ffe3e5;border:1px solid #8d4248}
+.exit-button[hidden]{display:none}
+.exit-button:active{background:#713238}
