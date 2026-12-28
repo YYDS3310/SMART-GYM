@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="SmartGym">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <meta name="description" content="SmartGym local-camera workout rep counter and automatic rest timer prototype.">
+  <title>SmartGym Web</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">S</span><div><strong>SMARTGYM</strong><small>CAMERA WORKOUT ASSISTANT</small></div></div>
+      <span class="privacy-pill"><span class="dot"></span> LOCAL PROCESSING</span>
+    </header>
+
+    <section class="intro">
+      <div><p class="eyebrow">YOUR TRAINING, AUTOMATED</p><h1>Train. We’ll count.</h1><p class="sub">Place your phone in front of you. SmartGym counts your reps and starts your rest automatically.</p></div>
+    </section>
+
+    <section class="setup panel">
+      <div class="section-heading"><div><p class="eyebrow">WORKOUT SETUP</p><h2>Choose your exercise</h2></div><span class="step-tag">01 / SETUP</span></div>
+      <div class="exercise-grid" role="group" aria-label="Exercise">
+        <button class="exercise-card selected" data-exercise="curl"><span class="exercise-icon">↗</span><strong>Bicep Curl</strong><small>Elbow movement</small></button>
+        <button class="exercise-card" data-exercise="press"><span class="exercise-icon">↑</span><strong>Shoulder Press</strong><small>Arm overhead</small></button>
+        <button class="exercise-card" data-exercise="squat"><span class="exercise-icon">↧</span><strong>Squat</strong><small>Knee & hip bend</small></button>
+      </div>
+      <div class="setup-bottom">
+        <label class="field">Rest duration
+          <select id="restDuration"><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60" selected>60 seconds</option><option value="90">90 seconds</option><option value="120">120 seconds</option></select>
+        </label>
+        <label class="field">Set-end sensitivity
+          <select id="setDelay"><option value="3">Quick · 3 sec</option><option value="4" selected>Normal · 4 sec</option><option value="6">Patient · 6 sec</option></select>
+        </label>
+      </div>
+    </section>
+
+    <section class="live-layout">
+      <div class="camera-panel panel">
+        <div class="section-heading camera-heading"><div><p class="eyebrow">LIVE CAMERA</p><h2>Camera view</h2></div><span id="cameraStatus" class="status neutral">CAMERA OFF</span></div>
+        <div class="camera-frame" id="cameraFrame">
+          <video id="camera" autoplay playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <div class="camera-placeholder" id="cameraPlaceholder"><div class="camera-symbol">◎</div><strong>Camera preview</strong><span>Place your phone vertically<br>and keep your full body visible.</span></div>
+          <div class="camera-hud"><span id="poseStatus">WAITING FOR CAMERA</span><span id="fpsStatus">— FPS</span></div>
+        </div>
+        <div class="camera-actions"><button id="startCamera" class="button primary">Start camera & AI</button><button id="stopCamera" class="button secondary" disabled>Stop camera</button></div>
+        <p class="privacy-note"><span>●</span> Video is analysed on this phone. No recording or video upload.</p>
+      </div>
+
+      <div class="stats-column">
+        <div class="metric-card panel"><span class="metric-label">CURRENT SET</span><strong id="setCount">0</strong><span class="metric-foot">sets detected</span></div>
+        <div class="metric-card panel accent-card"><span class="metric-label">REPS THIS SET</span><strong id="repCount">0</strong><span class="metric-foot" id="repHint">Waiting for movement</span></div>
+        <div class="timer-card panel" id="timerCard"><span class="metric-label">REST TIMER</span><strong id="timerDisplay">00:00</strong><span class="timer-state" id="timerState">READY WHEN YOUR SET ENDS</span><div class="timer-track"><span id="timerProgress"></span></div></div>
+        <div class="status-card panel"><div class="status-row"><span>Detection</span><strong id="detectionState">Not started</strong></div><div class="status-row"><span>Pose visibility</span><strong id="visibilityState">—</strong></div><div class="status-row"><span>Exercise</span><strong id="exerciseLabel">Bicep Curl</strong></div></div>
+      </div>
+    </section>
+
+    <section class="bottom-grid">
+      <div class="panel guidance"><p class="eyebrow">POSITIONING GUIDE</p><h2 id="guideTitle">Bicep Curl</h2><p id="guideText">Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.</p><ul><li>Keep your whole body in frame.</li><li>Use good lighting and avoid busy backgrounds.</li><li>Do not let equipment hide your joints.</li></ul><p class="warning-text">Prototype tip: start with slow, controlled reps. This version uses pose landmarks and simple movement rules, not a trained exercise classifier.</p></div>
+      <div class="panel history"><div class="section-heading"><div><p class="eyebrow">LOCAL HISTORY</p><h2>Workout sets</h2></div><button id="clearHistory" class="text-button">Clear</button></div><div id="historyList" class="history-list"><p class="empty">Your completed sets will appear here.</p></div></div>
+    </section>
+    <footer><span>SMARTGYM WEB · PHONE EDITION</span><span>On-device camera processing</span></footer>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

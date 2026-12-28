@@ -1,0 +1,248 @@
+import { FilesetResolver, PoseLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const $ = (id) => document.getElementById(id);
+const video = $("camera");
+const canvas = $("overlay");
+const ctx = canvas.getContext("2d");
+const STORAGE_KEY = "smartgym-workout-history-v1";
+
+const exerciseConfig = {
+  curl: { name: "Bicep Curl", guide: "Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.", metric: "elbow", top: 65, bottom: 150, start: "extended" },
+  press: { name: "Shoulder Press", guide: "Face the camera with your full body visible. Begin with hands near shoulder height, then press overhead and return under control.", metric: "wristHeight", top: 0.20, bottom: -0.02, start: "down" },
+  squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" }
+};
+
+let selectedExercise = "curl";
+let landmarker = null;
+let cameraStream = null;
+let running = false;
+let rafId = null;
+let lastVideoTime = -1;
+let lastFrameAt = 0;
+let frameCounter = 0;
+let fpsStarted = performance.now();
+let repCount = 0;
+let setCount = 0;
+let phase = "ready"; // ready | moving | rest
+let movementPhase = "idle"; // idle | down | up
+let lastRepAt = 0;
+let restDeadline = 0;
+let restStartedAt = 0;
+let restDuration = 60;
+let setDelay = 4;
+let lastPoseAt = 0;
+let poseVisible = false;
+let lastMetric = null;
+let toastTimeout = null;
+let history = loadHistory();
+
+function showToast(message) {
+  const toast = $("toast"); toast.textContent = message; toast.classList.add("show");
+  clearTimeout(toastTimeout); toastTimeout = setTimeout(() => toast.classList.remove("show"), 2600);
+}
+function loadHistory() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch { return []; } }
+function saveHistory() { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 50))); renderHistory(); }
+function renderHistory() {
+  const root = $("historyList");
+  if (!history.length) { root.innerHTML = '<p class="empty">Your completed sets will appear here.</p>'; return; }
+  root.innerHTML = history.slice(0, 12).map(item => `<div class="history-item"><div><strong>${escapeHtml(item.exercise)} · Set ${item.set}</strong><br><small>${new Date(item.date).toLocaleString()}</small></div><b>${item.reps} reps</b></div>`).join("");
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function updateUI() {
+  $("setCount").textContent = setCount;
+  $("repCount").textContent = repCount;
+  $("exerciseLabel").textContent = exerciseConfig[selectedExercise].name;
+  $("guideTitle").textContent = exerciseConfig[selectedExercise].name;
+  $("guideText").textContent = exerciseConfig[selectedExercise].guide;
+  $("repHint").textContent = phase === "rest" ? "Set completed" : phase === "moving" ? "Movement detected" : "Waiting for movement";
+  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting" : phase === "moving" ? "Tracking reps" : "Ready";
+  $("timerState").textContent = phase === "rest" ? "REST IN PROGRESS" : "AUTO-STARTS AFTER YOUR SET";
+}
+function selectExercise(key) {
+  if (running) { showToast("Stop the camera before changing exercise."); return; }
+  selectedExercise = key;
+  document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
+  repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; updateUI();
+}
+function angle(a,b,c) {
+  const ba = {x:a.x-b.x,y:a.y-b.y}; const bc = {x:c.x-b.x,y:c.y-b.y};
+  const dot = ba.x*bc.x + ba.y*bc.y;
+  const mag = Math.hypot(ba.x,ba.y)*Math.hypot(bc.x,bc.y);
+  if (!mag) return NaN;
+  return Math.acos(Math.max(-1,Math.min(1,dot/mag))) * 180 / Math.PI;
+}
+function midpoint(a,b) { return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2,visibility:Math.min(a.visibility??1,b.visibility??1)}; }
+function getMetric(lm) {
+  const L = (i) => lm[i];
+  const minVis = (...pts) => Math.min(...pts.map(p => p.visibility ?? 1));
+  if (selectedExercise === "curl") {
+    const left = [L(11),L(13),L(15)], right = [L(12),L(14),L(16)];
+    const useLeft = minVis(...left) >= minVis(...right);
+    const [s,e,w] = useLeft ? left : right;
+    if (minVis(s,e,w) < .48) return null;
+    return {value: angle(s,e,w), confidence:minVis(s,e,w), side:useLeft?"left":"right"};
+  }
+  if (selectedExercise === "press") {
+    const shoulders = midpoint(L(11),L(12));
+    const wrists = midpoint(L(15),L(16));
+    const elbows = midpoint(L(13),L(14));
+    const visibility = minVis(L(11),L(12),L(13),L(14),L(15),L(16));
+    if (visibility < .45) return null;
+    // Positive when wrists are above the shoulder line in image coordinates.
+    return {value: shoulders.y - wrists.y, confidence:visibility, elbowAngle:angle(shoulders,elbows,wrists)};
+  }
+  const hip = midpoint(L(23),L(24));
+  const shoulder = midpoint(L(11),L(12));
+  const ankle = midpoint(L(27),L(28));
+  const visibility = minVis(L(11),L(12),L(23),L(24),L(27),L(28));
+  if (visibility < .45) return null;
+  // Frontal-camera approximation: normalized vertical hip-to-ankle distance.
+  // This is less robust than a side-view knee angle and requires real-world tuning.
+  const bodySpan = Math.max(0.15, ankle.y - shoulder.y);
+  return {value:(hip.y-ankle.y)/bodySpan, confidence:visibility};
+}
+function updateRepDetection(metric, now) {
+  if (!metric || !Number.isFinite(metric.value)) return;
+  lastMetric = metric.value;
+  const cfg = exerciseConfig[selectedExercise];
+  if (selectedExercise === "curl") {
+    // One rep: extended -> flexed -> extended. Use elbow angle with hysteresis.
+    if (movementPhase === "idle" && metric.value > cfg.bottom) movementPhase = "extended";
+    if (movementPhase === "extended" && metric.value < cfg.top) movementPhase = "flexing";
+    if (movementPhase === "flexing" && metric.value > cfg.bottom && now-lastRepAt > 550) {
+      registerRep(now); movementPhase = "extended";
+    }
+  } else if (selectedExercise === "press") {
+    // One rep: wrists at/below shoulders -> overhead -> back down.
+    if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "down";
+    if (movementPhase === "down" && metric.value > cfg.top) movementPhase = "up";
+    if (movementPhase === "up" && metric.value < cfg.bottom && now-lastRepAt > 650) {
+      registerRep(now); movementPhase = "down";
+    }
+  } else {
+    // One rep: standing hip position -> lower hip position -> standing.
+    // The normalized threshold is heuristic and camera-dependent.
+    if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "standing";
+    if (movementPhase === "standing" && metric.value > cfg.top) movementPhase = "descending";
+    if (movementPhase === "descending" && metric.value < cfg.bottom && now-lastRepAt > 700) {
+      registerRep(now); movementPhase = "standing";
+    }
+  }
+}
+function registerRep(now) {
+  if (phase === "rest") cancelRestForNewSet();
+  repCount += 1; phase = "moving"; lastRepAt = now; lastPoseAt = now;
+  $("repCount").textContent = repCount; $("repHint").textContent = "Movement detected";
+  $("detectionState").textContent = "Tracking reps";
+}
+function finishSet() {
+  if (repCount <= 0 || phase === "rest") return;
+  setCount += 1;
+  history.unshift({exercise:exerciseConfig[selectedExercise].name,set:setCount,reps:repCount,date:new Date().toISOString()});
+  saveHistory();
+  phase = "rest"; restStartedAt = lastRepAt || performance.now(); restDeadline = restStartedAt + restDuration*1000;
+  $("timerCard").classList.add("timer-active");
+  updateUI(); showToast(`Set ${setCount} detected · Rest timer started`);
+  if (navigator.vibrate) navigator.vibrate([100,60,100]);
+}
+function cancelRestForNewSet() {
+  phase = "moving"; restDeadline = 0; restStartedAt = 0;
+  $("timerCard").classList.remove("timer-active");
+  $("timerDisplay").textContent = "00:00"; $("timerProgress").style.width = "0%";
+  showToast("Next set detected · Rest timer cancelled");
+}
+function tickRest(now) {
+  if (phase !== "rest") return;
+  const remainingMs = Math.max(0, restDeadline - now);
+  const seconds = Math.ceil(remainingMs/1000);
+  $("timerDisplay").textContent = `${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;
+  const elapsed = Math.max(0, now-restStartedAt);
+  $("timerProgress").style.width = `${Math.min(100,elapsed/(restDuration*1000)*100)}%`;
+  if (seconds <= 0) {
+    phase = "ready"; repCount = 0; movementPhase = "idle"; restDeadline = 0;
+    $("timerDisplay").textContent = "00:00"; $("timerCard").classList.remove("timer-active");
+    updateUI(); showToast("Rest complete · Ready for your next set");
+    if (navigator.vibrate) navigator.vibrate([250,100,250,100,450]);
+    playBeep();
+  }
+}
+function playBeep() {
+  try { const AudioCtx = window.AudioContext || window.webkitAudioContext; if (!AudioCtx) return; const ac = new AudioCtx(); const osc=ac.createOscillator(); const gain=ac.createGain(); osc.connect(gain); gain.connect(ac.destination); osc.frequency.value=880; gain.gain.value=.12; osc.start(); osc.stop(ac.currentTime+.22); osc.onended=()=>ac.close(); } catch {}
+}
+function drawPose(landmarks) {
+  const w = canvas.width, h = canvas.height; ctx.clearRect(0,0,w,h);
+  const links = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[29,31],[30,32]];
+  ctx.lineWidth = Math.max(2,w*.004); ctx.strokeStyle = "#68e0a0"; ctx.fillStyle = "#eafff2";
+  for (const [a,b] of links) { const p=landmarks[a],q=landmarks[b]; if ((p.visibility??1)>.45&&(q.visibility??1)>.45) {ctx.beginPath();ctx.moveTo(p.x*w,p.y*h);ctx.lineTo(q.x*w,q.y*h);ctx.stroke();} }
+  for (let i=11;i<=32;i++) {const p=landmarks[i]; if ((p.visibility??1)>.5) {ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w*.005),0,Math.PI*2);ctx.fill();}}
+}
+async function loadModel() {
+  $("poseStatus").textContent = "LOADING AI MODEL…";
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  landmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task", delegate: "GPU" },
+    runningMode: "VIDEO", numPoses: 1,
+    minPoseDetectionConfidence: .55, minPosePresenceConfidence: .5, minTrackingConfidence: .5
+  });
+}
+async function startCamera() {
+  if (!window.isSecureContext) { showToast("Camera requires HTTPS or localhost."); return; }
+  try {
+    $("startCamera").disabled = true; $("startCamera").textContent = "Loading AI…";
+    if (!landmarker) await loadModel();
+    cameraStream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"user"},width:{ideal:720},height:{ideal:1280},frameRate:{ideal:24,max:30}}});
+    video.srcObject = cameraStream; await video.play();
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    running = true; lastVideoTime=-1; fpsStarted=performance.now(); frameCounter=0;
+    $("cameraPlaceholder").style.display="none"; $("cameraStatus").textContent="CAMERA LIVE"; $("cameraStatus").className="status live";
+    $("poseStatus").textContent="LOOKING FOR FULL BODY"; $("startCamera").textContent="Camera running"; $("stopCamera").disabled=false;
+    updateUI(); loop(); showToast("Camera ready. Keep your full body inside the frame.");
+  } catch (err) {
+    console.error(err); $("startCamera").disabled=false; $("startCamera").textContent="Enable camera & load AI";
+    showToast(err.name === "NotAllowedError" ? "Camera permission was denied. Allow camera access in your browser." : `Could not start camera: ${err.message}`);
+  }
+}
+function stopCamera() {
+  running=false; if (rafId) cancelAnimationFrame(rafId); rafId=null;
+  if (cameraStream) cameraStream.getTracks().forEach(t=>t.stop()); cameraStream=null; video.srcObject=null;
+  ctx.clearRect(0,0,canvas.width,canvas.height); $("cameraPlaceholder").style.display="flex";
+  $("cameraStatus").textContent="CAMERA OFF"; $("cameraStatus").className="status neutral";
+  $("poseStatus").textContent="WAITING FOR CAMERA"; $("startCamera").disabled=false; $("startCamera").textContent="Enable camera & load AI"; $("stopCamera").disabled=true;
+  $("visibilityState").textContent="—"; $("detectionState").textContent="Not started";
+}
+function loop() {
+  if (!running) return;
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const now = performance.now();
+    try {
+      const result = landmarker.detectForVideo(video, now);
+      if (result.landmarks?.length) {
+        const lm=result.landmarks[0]; drawPose(lm);
+        const metric=getMetric(lm); poseVisible=!!metric;
+        $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
+        $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"MOVE INTO FULL VIEW";
+        if (metric) { lastPoseAt=now; updateRepDetection(metric,now); }
+      } else {
+        poseVisible=false; ctx.clearRect(0,0,canvas.width,canvas.height); $("visibilityState").textContent="Not found"; $("poseStatus").textContent="FULL BODY NOT DETECTED";
+      }
+    } catch(err) { console.error("Pose inference error",err); }
+    frameCounter++;
+    if (now-fpsStarted>=1000) { $("fpsStatus").textContent=`${Math.round(frameCounter*1000/(now-fpsStarted))} FPS`; frameCounter=0;fpsStarted=now; }
+    if (phase === "moving" && repCount>0 && now-lastRepAt >= setDelay*1000) finishSet();
+    tickRest(now);
+  }
+  rafId=requestAnimationFrame(loop);
+}
+
+document.querySelectorAll(".exercise-card").forEach(btn=>btn.addEventListener("click",()=>selectExercise(btn.dataset.exercise)));
+$("restDuration").addEventListener("change",e=>{restDuration=Number(e.target.value);});
+$("setDelay").addEventListener("change",e=>{setDelay=Number(e.target.value);});
+$("startCamera").addEventListener("click",startCamera);
+$("stopCamera").addEventListener("click",stopCamera);
+$("clearHistory").addEventListener("click",()=>{if(confirm("Clear all locally saved workout sets?")){history=[];saveHistory();showToast("Local history cleared");}});
+window.addEventListener("beforeunload",()=>{stopCamera();landmarker?.close();});
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(err => console.warn("Service worker unavailable", err)));
+}
+renderHistory(); updateUI();
