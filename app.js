@@ -10,7 +10,7 @@ const SETTINGS_KEY = "smartgym-exercise-settings-v1";
 const exerciseConfig = {
   curl: { name: "Bicep Curl", guide: "Face the camera with shoulders, elbows and wrists visible. SmartGym tracks left and right arms independently; curl one arm or alternate arms through a comfortable range.", metric: "elbow", top: 78, bottom: 142, start: "extended" },
   press: { name: "Shoulder Press / Fly", guide: "Face the camera with your upper body and both arms visible. Start with hands lowered, raise your arms outward and/or overhead to a comfortable shoulder-level or higher position, then lower them under control. This shared mode is a broad movement detector, not a classifier that distinguishes the two exercises.", metric: "shoulderRaise", top: 0.02, bottom: -0.08, start: "down" },
-  squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" },
+  squat: { name: "Squat", guide: "Frame from your waist/hips to your feet; your head and upper body do not need to be visible. Keep both hips, knees and ankles in frame. A side or 30–45° front-side camera angle helps knee-angle tracking. Lower to a comfortable squat, then stand tall.", metric: "kneeAngle", top: 140, bottom: 155, start: "standing" },
   chest: { name: "Chest Press", guide: "Choose your chest press variation and follow its camera-position guide.", metric: "chestElbow", top: 138, bottom: 112, start: "bent" }
 };
 
@@ -300,15 +300,19 @@ function getMetric(lm) {
     if (visibility < .48) return null;
     return { value: angle(shoulder, elbow, wrist), confidence: visibility, side: useLeft ? "left" : "right" };
   }
-  const hip = midpoint(L(23),L(24));
-  const shoulder = midpoint(L(11),L(12));
-  const ankle = midpoint(L(27),L(28));
-  const visibility = minVis(L(11),L(12),L(23),L(24),L(27),L(28));
-  if (visibility < .45) return null;
-  // Frontal-camera approximation: normalized vertical hip-to-ankle distance.
-  // This is less robust than a side-view knee angle and requires real-world tuning.
-  const bodySpan = Math.max(0.15, ankle.y - shoulder.y);
-  return {value:(hip.y-ankle.y)/bodySpan, confidence:visibility};
+  // Squat tracking focuses on the lower body: hip-knee-ankle landmarks.
+  // The upper body/head can remain outside the camera frame.
+  const left = [L(23), L(25), L(27)];
+  const right = [L(24), L(26), L(28)];
+  const leftVisibility = minVis(...left);
+  const rightVisibility = minVis(...right);
+  const leftAngle = leftVisibility >= .42 ? angle(...left) : null;
+  const rightAngle = rightVisibility >= .42 ? angle(...right) : null;
+  const valid = [leftAngle, rightAngle].filter(v => Number.isFinite(v));
+  if (!valid.length) return null;
+  // Use the mean when both knees are visible; otherwise use the visible knee.
+  const confidence = valid.length === 2 ? Math.min(leftVisibility, rightVisibility) : Math.max(leftVisibility, rightVisibility);
+  return { value: valid.reduce((sum, v) => sum + v, 0) / valid.length, confidence, leftKnee: leftAngle, rightKnee: rightAngle };
 }
 function startHold(now, metricValue) {
   if (!holdStartedAt) holdStartedAt = now;
@@ -372,13 +376,25 @@ function updateRepDetection(metric, now) {
       const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "down"; repPeakMetric = null;
     }
   } else {
-    // One rep: standing hip position -> lower hip position -> standing.
-    // The normalized threshold is heuristic and camera-dependent.
-    if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "standing";
-    if (movementPhase === "standing" && metric.value > cfg.top) { movementPhase = "descending"; startHold(now, metric.value); }
-    if (movementPhase === "descending" && metric.value >= cfg.bottom + 0.01) startHold(now, metric.value);
-    if (movementPhase === "descending" && metric.value < cfg.bottom && now-lastRepAt > 700) {
-      const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "standing"; repPeakMetric = null;
+    // Squat: count a controlled standing -> moderate knee bend -> standing cycle.
+    // A knee angle around/below 140° is enough depth; the user does NOT need to squat to the floor.
+    // Hysteresis prevents small knee movements from creating duplicate reps.
+    const squatDepthAngle = 140;
+    const squatStandAngle = 153;
+    if (movementPhase === "idle" && metric.value >= squatStandAngle) movementPhase = "standing";
+    if (movementPhase === "standing" && metric.value <= squatDepthAngle) {
+      movementPhase = "descending";
+      startHold(now, metric.value);
+    }
+    if (movementPhase === "descending") {
+      startHold(now, metric.value);
+      repPeakMetric = repPeakMetric === null ? metric.value : Math.min(repPeakMetric, metric.value);
+      if (metric.value >= squatStandAngle && now-lastRepAt > 700) {
+        const held = stopHold(now);
+        registerRep(now, held, estimateRepScore(metric, held));
+        movementPhase = "standing";
+        repPeakMetric = null;
+      }
     }
   }
 }
@@ -633,10 +649,14 @@ function playBeep() {
 }
 function drawPose(landmarks) {
   const w = canvas.width, h = canvas.height; ctx.clearRect(0,0,w,h);
-  const links = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[29,31],[30,32]];
+  const squatMode = selectedExercise === "squat";
+  const links = squatMode
+    ? [[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[27,31],[28,32]]
+    : [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[29,31],[30,32]];
+  const visibleIndices = squatMode ? [23,24,25,26,27,28,29,30,31,32] : Array.from({length:22},(_,i)=>i+11);
   ctx.lineWidth = Math.max(2,w*.004); ctx.strokeStyle = "#68e0a0"; ctx.fillStyle = "#eafff2";
-  for (const [a,b] of links) { const p=landmarks[a],q=landmarks[b]; if ((p.visibility??1)>.45&&(q.visibility??1)>.45) {ctx.beginPath();ctx.moveTo(p.x*w,p.y*h);ctx.lineTo(q.x*w,q.y*h);ctx.stroke();} }
-  for (let i=11;i<=32;i++) {const p=landmarks[i]; if ((p.visibility??1)>.5) {ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w*.005),0,Math.PI*2);ctx.fill();}}
+  for (const [a,b] of links) { const p=landmarks[a],q=landmarks[b]; if ((p.visibility??1)>.40&&(q.visibility??1)>.40) {ctx.beginPath();ctx.moveTo(p.x*w,p.y*h);ctx.lineTo(q.x*w,q.y*h);ctx.stroke();} }
+  for (const i of visibleIndices) {const p=landmarks[i]; if ((p.visibility??1)>.45) {ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w*.005),0,Math.PI*2);ctx.fill();}}
 }
 async function createPoseModel(delegate = poseDelegate) {
   if (!visionTaskRunner) throw new Error("Vision runtime is not ready");

@@ -125,3 +125,12 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - A dedicated Exit Bicep Curl button appears while a curl workout is active.
 - The exit button uses a two-press confirmation within 3 seconds. Reps continue counting while confirmation is pending.
 - Give Me Five remains available during Rest to start early and after Workout Completed to choose another exercise.
+
+
+## V1.9.13 – Squat Detection and Framing
+- Replaced the previous shoulder-to-ankle hip-drop estimate with a lower-body knee-angle cycle using hip, knee and ankle landmarks.
+- A squat rep now requires reaching a moderate knee bend (about 140° or less) and returning to a standing knee angle (about 153° or more). The user does not need to squat to the floor.
+- Squat detection no longer requires visible shoulders or head; hips, knees and ankles are the key landmarks.
+- Squat camera guidance now asks the user to frame from waist/hips to feet. The pose overlay focuses on lower-body landmarks.
+- A side or 30–45° front-side camera angle is recommended for more reliable knee-angle tracking.
+- Thresholds are heuristic and may need adjustment for camera angle, body proportions and visibility; validate on-device before relying on rep counts.
