@@ -9,10 +9,33 @@ const STORAGE_KEY = "smartgym-workout-history-v1";
 const exerciseConfig = {
   curl: { name: "Bicep Curl", guide: "Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.", metric: "elbow", top: 65, bottom: 150, start: "extended" },
   press: { name: "Shoulder Press", guide: "Face the camera with your full body visible. Begin with hands near shoulder height, then press overhead and return under control.", metric: "wristHeight", top: 0.20, bottom: -0.02, start: "down" },
-  squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" }
+  squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" },
+  chest: { name: "Chest Press", guide: "Choose your chest press variation and follow its camera-position guide.", metric: "chestElbow", top: 145, bottom: 105, start: "bent" }
+};
+
+const chestVariants = {
+  machine: {
+    name: "Machine Chest Press",
+    guide: "Sit in the machine as you normally train. Place the phone 30–45° to your front-side, around chest height. Keep the near-side shoulder, elbow and wrist visible. Start with elbows bent, press forward, then return under control.",
+    top: 145, bottom: 105,
+    camera: "Camera: front-side 30–45° · chest height · show shoulder, elbow and wrist."
+  },
+  dumbbell: {
+    name: "Dumbbell Bench Press",
+    guide: "Lie on the bench with dumbbells. Place the phone beside the bench at about chest height, showing your near-side shoulder, elbow and wrist. Keep the near arm visible as you lower the dumbbells and press them up.",
+    top: 150, bottom: 100,
+    camera: "Camera: side view · about bench/chest height · keep the near arm visible."
+  },
+  barbell: {
+    name: "Barbell Bench Press",
+    guide: "Lie on the bench with the barbell. Place the phone beside the bench, slightly toward the foot end if needed, at about chest height. Keep your near-side shoulder, elbow and wrist visible; the bar may hide the wrist, so adjust the angle until the arm landmarks are clear.",
+    top: 150, bottom: 100,
+    camera: "Camera: side view · chest height · avoid the bar blocking the near elbow or wrist."
+  }
 };
 
 let selectedExercise = "curl";
+let selectedChestVariant = "machine";
 let landmarker = null;
 let cameraStream = null;
 let running = false;
@@ -48,12 +71,22 @@ function renderHistory() {
   root.innerHTML = history.slice(0, 12).map(item => `<div class="history-item"><div><strong>${escapeHtml(item.exercise)} · Set ${item.set}</strong><br><small>${new Date(item.date).toLocaleString()}</small></div><b>${item.reps} reps</b></div>`).join("");
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function currentExerciseName() {
+  return selectedExercise === "chest" ? chestVariants[selectedChestVariant].name : exerciseConfig[selectedExercise].name;
+}
+function currentGuide() {
+  return selectedExercise === "chest" ? chestVariants[selectedChestVariant].guide : exerciseConfig[selectedExercise].guide;
+}
 function updateUI() {
   $("setCount").textContent = setCount;
   $("repCount").textContent = repCount;
-  $("exerciseLabel").textContent = exerciseConfig[selectedExercise].name;
-  $("guideTitle").textContent = exerciseConfig[selectedExercise].name;
-  $("guideText").textContent = exerciseConfig[selectedExercise].guide;
+  $("exerciseLabel").textContent = currentExerciseName();
+  $("guideTitle").textContent = currentExerciseName();
+  $("guideText").textContent = currentGuide();
+  if ($("chestVariantRow")) {
+    $("chestVariantRow").hidden = selectedExercise !== "chest";
+    $("chestVariantNote").textContent = selectedExercise === "chest" ? chestVariants[selectedChestVariant].camera : "";
+  }
   $("repHint").textContent = phase === "rest" ? "Set completed" : phase === "moving" ? "Movement detected" : "Waiting for movement";
   $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting" : phase === "moving" ? "Tracking reps" : "Ready";
   $("timerState").textContent = phase === "rest" ? "REST IN PROGRESS" : "AUTO-STARTS AFTER YOUR SET";
@@ -62,7 +95,8 @@ function selectExercise(key) {
   if (running) { showToast("Stop the camera before changing exercise."); return; }
   selectedExercise = key;
   document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
-  repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; updateUI();
+  repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
+  updateUI();
 }
 function angle(a,b,c) {
   const ba = {x:a.x-b.x,y:a.y-b.y}; const bc = {x:c.x-b.x,y:c.y-b.y};
@@ -91,6 +125,20 @@ function getMetric(lm) {
     // Positive when wrists are above the shoulder line in image coordinates.
     return {value: shoulders.y - wrists.y, confidence:visibility, elbowAngle:angle(shoulders,elbows,wrists)};
   }
+  if (selectedExercise === "chest") {
+    // Bench and machine pressing are best tracked from a side / front-side view.
+    // Use the most visible single arm instead of averaging both arms, which can
+    // hide the elbow angle when the athlete is lying on a bench.
+    const left = [L(11), L(13), L(15)];
+    const right = [L(12), L(14), L(16)];
+    const leftVisibility = minVis(...left);
+    const rightVisibility = minVis(...right);
+    const useLeft = leftVisibility >= rightVisibility;
+    const [shoulder, elbow, wrist] = useLeft ? left : right;
+    const visibility = useLeft ? leftVisibility : rightVisibility;
+    if (visibility < .48) return null;
+    return { value: angle(shoulder, elbow, wrist), confidence: visibility, side: useLeft ? "left" : "right" };
+  }
   const hip = midpoint(L(23),L(24));
   const shoulder = midpoint(L(11),L(12));
   const ankle = midpoint(L(27),L(28));
@@ -104,13 +152,20 @@ function getMetric(lm) {
 function updateRepDetection(metric, now) {
   if (!metric || !Number.isFinite(metric.value)) return;
   lastMetric = metric.value;
-  const cfg = exerciseConfig[selectedExercise];
+  const cfg = selectedExercise === "chest" ? chestVariants[selectedChestVariant] : exerciseConfig[selectedExercise];
   if (selectedExercise === "curl") {
     // One rep: extended -> flexed -> extended. Use elbow angle with hysteresis.
     if (movementPhase === "idle" && metric.value > cfg.bottom) movementPhase = "extended";
     if (movementPhase === "extended" && metric.value < cfg.top) movementPhase = "flexing";
     if (movementPhase === "flexing" && metric.value > cfg.bottom && now-lastRepAt > 550) {
       registerRep(now); movementPhase = "extended";
+    }
+  } else if (selectedExercise === "chest") {
+    // Seated machine chest press: bent elbows -> extended -> bent again.
+    if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "bent";
+    if (movementPhase === "bent" && metric.value > cfg.top) movementPhase = "extending";
+    if (movementPhase === "extending" && metric.value < cfg.bottom && now-lastRepAt > 650) {
+      registerRep(now); movementPhase = "bent";
     }
   } else if (selectedExercise === "press") {
     // One rep: wrists at/below shoulders -> overhead -> back down.
@@ -138,7 +193,7 @@ function registerRep(now) {
 function finishSet() {
   if (repCount <= 0 || phase === "rest") return;
   setCount += 1;
-  history.unshift({exercise:exerciseConfig[selectedExercise].name,set:setCount,reps:repCount,date:new Date().toISOString()});
+  history.unshift({exercise:currentExerciseName(),set:setCount,reps:repCount,date:new Date().toISOString()});
   saveHistory();
   phase = "rest"; restStartedAt = lastRepAt || performance.now(); restDeadline = restStartedAt + restDuration*1000;
   $("timerCard").classList.add("timer-active");
@@ -188,18 +243,26 @@ async function loadModel() {
 async function startCamera() {
   if (!window.isSecureContext) { showToast("Camera requires HTTPS or localhost."); return; }
   try {
-    $("startCamera").disabled = true; $("startCamera").textContent = "Loading AI…";
-    if (!landmarker) await loadModel();
+    $("startCamera").disabled = true; $("startCamera").textContent = "Opening camera…";
     cameraStream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"user"},width:{ideal:720},height:{ideal:1280},frameRate:{ideal:24,max:30}}});
-    video.srcObject = cameraStream; await video.play();
-    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    video.muted = true; video.autoplay = true; video.playsInline = true;
+    video.setAttribute("playsinline", ""); video.setAttribute("autoplay", ""); video.setAttribute("muted", "");
+    video.srcObject = cameraStream;
+    await new Promise((resolve) => { if (video.readyState >= 2) resolve(); else video.onloadedmetadata = () => resolve(); });
+    await video.play();
+    canvas.width = video.videoWidth || 720; canvas.height = video.videoHeight || 1280;
+    $("cameraPlaceholder").style.display="none"; $("cameraStatus").textContent="CAMERA LIVE · LOADING AI"; $("cameraStatus").className="status live";
+    $("poseStatus").textContent="LIVE PREVIEW · LOADING AI"; $("startCamera").textContent="Loading AI model…"; $("stopCamera").disabled=false;
+    showToast("Camera preview is live. AI is loading on this phone.");
+    if (!landmarker) await loadModel();
     running = true; lastVideoTime=-1; fpsStarted=performance.now(); frameCounter=0;
-    $("cameraPlaceholder").style.display="none"; $("cameraStatus").textContent="CAMERA LIVE"; $("cameraStatus").className="status live";
-    $("poseStatus").textContent="LOOKING FOR FULL BODY"; $("startCamera").textContent="Camera running"; $("stopCamera").disabled=false;
-    updateUI(); loop(); showToast("Camera ready. Keep your full body inside the frame.");
+    $("cameraStatus").textContent="CAMERA LIVE"; $("poseStatus").textContent="LOOKING FOR FULL BODY"; $("startCamera").textContent="Camera running";
+    updateUI(); loop();
   } catch (err) {
-    console.error(err); $("startCamera").disabled=false; $("startCamera").textContent="Enable camera & load AI";
-    showToast(err.name === "NotAllowedError" ? "Camera permission was denied. Allow camera access in your browser." : `Could not start camera: ${err.message}`);
+    console.error(err);
+    if (!cameraStream) { $("startCamera").disabled=false; $("startCamera").textContent="Enable camera & load AI"; }
+    else { $("startCamera").disabled=false; $("startCamera").textContent="Retry AI loading"; $("cameraStatus").textContent="CAMERA LIVE · AI ERROR"; $("poseStatus").textContent="PREVIEW ONLY · RETRY AI"; }
+    showToast(err.name === "NotAllowedError" ? "Camera permission was denied. Allow camera access in Safari settings." : `Camera / AI error: ${err.message}`);
   }
 }
 function stopCamera() {
@@ -236,6 +299,12 @@ function loop() {
 }
 
 document.querySelectorAll(".exercise-card").forEach(btn=>btn.addEventListener("click",()=>selectExercise(btn.dataset.exercise)));
+$("chestVariant").addEventListener("change", e => {
+  if (running) { showToast("Stop the camera before changing chest press type."); e.target.value = selectedChestVariant; return; }
+  selectedChestVariant = e.target.value;
+  repCount = 0; setCount = 0; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
+  updateUI();
+});
 $("restDuration").addEventListener("change",e=>{restDuration=Number(e.target.value);});
 $("setDelay").addEventListener("change",e=>{setDelay=Number(e.target.value);});
 $("startCamera").addEventListener("click",startCamera);

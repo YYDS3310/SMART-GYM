@@ -22,7 +22,10 @@ Camera access on an iPhone requires HTTPS. To test on a phone, deploy this folde
 
 - Choose the exercise before starting the camera.
 - Keep the full body visible and well lit.
-- The three exercise detectors use heuristic pose geometry and need real-world calibration. They are not a validated fitness measurement system.
+- Exercise detectors use heuristic pose geometry and need real-world calibration. They are not a validated fitness measurement system.
+- Chest Press has three user-selected variations: Machine Chest Press, Dumbbell Bench Press, and Barbell Bench Press. The browser does not identify the equipment automatically; choose the variation before starting.
+- For machine chest press, use a front-side camera angle (about 30–45 degrees). For dumbbell and barbell bench press, use a side view around bench/chest height. Keep the near-side shoulder, elbow and wrist visible.
+- Chest press counting currently uses the visible arm's shoulder-elbow-wrist angle. Bar/handle occlusion, body position, camera angle and range of motion can reduce accuracy; validate with slow controlled reps before relying on the count.
 - iOS Safari may pause camera processing when the app is backgrounded or the screen locks. Keep SmartGym open during a set.
 - Browser vibration support varies; iOS Safari may not support the Vibration API. A short audio alert is also attempted after user interaction.
 - No video is stored or uploaded. Workout set summaries are stored in browser localStorage.
