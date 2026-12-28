@@ -112,3 +112,10 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--green);outline
 .rep-history-row{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;padding:6px 0;font-size:10px;color:var(--muted);border-top:1px solid #ffffff0b}
 .rep-history-row b{color:var(--green);font-size:10px}
 #holdTimerLabel{display:block;font-size:9px;letter-spacing:1px;color:#8be6b0;font-weight:850}
+
+/* V1.8 live camera guidance, hold display and curl-side indicator */
+.camera-overlay-hints{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid #ffffff24;color:#d9f7e6;font-size:8px;line-height:1.35;font-weight:850;letter-spacing:.55px}
+.camera-overlay-hints span:first-child{color:#8be6b0;white-space:nowrap}
+.camera-overlay-hints span:last-child{text-align:right}
+.camera-help{margin-top:12px;padding:10px 12px;border:1px solid #285340;border-radius:10px;background:#12231c;color:#a9e9c5!important;font-size:11px!important;line-height:1.5}
+@media(max-width:600px){.camera-overlay-hints{font-size:7px;gap:5px;margin-top:7px}.camera-overlay-hints span:last-child{max-width:68%}.camera-overlay-metrics strong{font-size:clamp(21px,6vw,29px)}}

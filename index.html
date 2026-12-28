@@ -68,7 +68,9 @@
             <div class="camera-overlay-metrics">
               <div><strong id="overlayReps">0/12</strong><small>REPS</small></div>
               <div><strong id="overlaySets">SET 1/3</strong><small>SETS</small></div>
+              <div><strong id="overlayHold">0.0s</strong><small>HOLD</small></div>
             </div>
+            <div class="camera-overlay-hints"><span id="overlaySide">BOTH ARMS</span><span id="overlayInstruction">REST: detection pauses · Open palm to start early</span></div>
           </div>
           <div class="camera-overlay-bottom">
             <div><small id="overlayTimerLabel">REST TIMER</small><strong id="overlayTimer">00:00</strong></div>
@@ -97,7 +99,7 @@
     </section>
 
     <section class="bottom-grid">
-      <div class="panel guidance"><p class="eyebrow">POSITIONING GUIDE</p><h2 id="guideTitle">Bicep Curl</h2><p id="guideText">Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.</p><ul><li>Keep your whole body in frame.</li><li>Use good lighting and avoid busy backgrounds.</li><li>Do not let equipment hide your joints.</li></ul><p class="warning-text">Prototype tip: start with slow, controlled reps. This version uses pose landmarks and simple movement rules, not a trained exercise classifier.</p></div>
+      <div class="panel guidance"><p class="eyebrow">POSITIONING GUIDE</p><h2 id="guideTitle">Bicep Curl</h2><p id="guideText">Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.</p><ul><li>Keep your whole body in frame.</li><li>Use good lighting and avoid busy backgrounds.</li><li>Do not let equipment hide your joints.</li></ul><p class="camera-help">During rest, SmartGym pauses rep detection. Open your palm toward the camera to start early. After all sets, open your palm to reset and repeat the workout.</p><p class="warning-text">Prototype tip: start with slow, controlled reps. This version uses pose landmarks and simple movement rules, not a trained exercise classifier.</p></div>
       <div class="panel history"><div class="section-heading"><div><p class="eyebrow">LOCAL HISTORY</p><h2>Workout sets & rep scores</h2></div><button id="clearHistory" class="text-button">Clear</button></div><div id="historyList" class="history-list"><p class="empty">Your completed sets will appear here.</p></div></div>
     </section>
     <footer><span>SMARTGYM WEB · PHONE EDITION</span><span>On-device camera processing</span></footer>

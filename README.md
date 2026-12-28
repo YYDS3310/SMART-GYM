@@ -1,4 +1,4 @@
-# SmartGym V1.7 — Phone Edition
+# SmartGym V1.8 — Phone Edition
 
 A static, mobile-first workout assistant using on-device MediaPipe Pose Landmarker.
 
@@ -32,3 +32,12 @@ The app requires HTTPS for camera access and an internet connection to load Medi
 - If no gesture is detected, the app waits for the rest timer to finish, then starts the 3-second countdown automatically.
 - Rep detection resumes only after the countdown reaches zero.
 - Hand gesture recognition uses the MediaPipe Hand Landmarker model and requires a clear, visible open palm.
+
+
+## V1.8 updates
+- Completed workout can be restarted with Give Me Five; the new round resets the live set/rep counters while preserving completed-set history.
+- Camera overlay now displays live Hold Duration and clear rest/completion instructions.
+- Bicep Curl selects the clearer visible arm and displays LEFT ARM or RIGHT ARM, supporting single-arm curls.
+- Service worker cache version updated to v1.8.
+
+Note: single-arm selection is based on pose landmark visibility. It is an estimate and should be tested with the phone framing the working arm clearly.
