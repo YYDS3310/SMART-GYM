@@ -9,7 +9,7 @@ const SETTINGS_KEY = "smartgym-exercise-settings-v1";
 
 const exerciseConfig = {
   curl: { name: "Bicep Curl", guide: "Face the camera with shoulders, elbows and wrists visible. SmartGym tracks left and right arms independently; curl one arm or alternate arms through a comfortable range.", metric: "elbow", top: 78, bottom: 142, start: "extended" },
-  press: { name: "Shoulder Press", guide: "Face the camera with your full body visible. Begin with hands near shoulder height, then press overhead and return under control.", metric: "wristHeight", top: 0.15, bottom: 0.015, start: "down" },
+  press: { name: "Shoulder Press / Fly", guide: "Face the camera with your upper body and both arms visible. Start with hands lowered, raise your arms outward and/or overhead to a comfortable shoulder-level or higher position, then lower them under control. This shared mode is a broad movement detector, not a classifier that distinguishes the two exercises.", metric: "shoulderRaise", top: 0.02, bottom: -0.08, start: "down" },
   squat: { name: "Squat", guide: "Face the camera with your whole body and both legs visible. Bend hips and knees, then stand tall. Keep feet visible and avoid objects blocking your legs.", metric: "hipDrop", top: -0.27, bottom: -0.34, start: "standing" },
   chest: { name: "Chest Press", guide: "Choose your chest press variation and follow its camera-position guide.", metric: "chestElbow", top: 138, bottom: 112, start: "bent" }
 };
@@ -79,7 +79,7 @@ let lastPoseAt = 0;
 let poseVisible = false;
 let lastMetric = null;
 let repDetails = [];
-let curlArmState = { left: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 }, right: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 } };
+let curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 } };
 let holdStartedAt = 0;
 let currentHoldSeconds = 0;
 let repStartMetric = null;
@@ -125,7 +125,10 @@ function updateUI() {
   if ($("overlaySide")) $("overlaySide").textContent = selectedExercise === "curl" ? `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}` : "BOTH SIDES";
   $("overlayTimer").textContent = $("timerDisplay").textContent;
     if ($("overlaySide") && selectedExercise === "curl") $("overlaySide").textContent = `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}`;
-  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GESTURE TO START EARLY" : phase === "starting" ? "GET READY" : "REST TIMER";
+  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GIVE ME FIVE TO START" : phase === "starting" ? "GET READY" : phase === "complete" ? "WORKOUT COMPLETE" : phase === "selecting" ? "CHOOSE NEXT EXERCISE" : "REST TIMER";
+  if ($("overlayInstruction")) {
+    $("overlayInstruction").textContent = phase === "rest" ? "REST: movement detection paused · Open palm to start early" : phase === "complete" ? "WORKOUT COMPLETE · Open palm to choose another exercise" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · Camera stays on" : phase === "starting" ? "GET READY · Movement detection paused" : "MOVE THROUGH A CONTROLLED RANGE";
+  }
   $("exerciseLabel").textContent = currentExerciseName();
   $("guideTitle").textContent = currentExerciseName();
   $("guideText").textContent = currentGuide();
@@ -133,18 +136,41 @@ function updateUI() {
     $("chestVariantRow").hidden = selectedExercise !== "chest";
     $("chestVariantNote").textContent = selectedExercise === "chest" ? chestVariants[selectedChestVariant].camera : "";
   }
-  $("repHint").textContent = phase === "rest" ? "Resting · Rep detection paused" : phase === "starting" ? "Starting soon · Rep detection paused" : phase === "moving" ? "Movement detected" : "Waiting for movement";
-  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting · Detection paused" : phase === "starting" ? "Get ready · Detection paused" : phase === "moving" ? "Tracking reps" : "Ready";
-  $("timerState").textContent = phase === "rest" ? "GIVE ME FIVE TO START EARLY" : phase === "starting" ? "GET READY · STARTING IN 3" : phase === "complete" ? "WORKOUT COMPLETE" : `AUTO START AT ${targetReps} REPS`;
+  $("repHint").textContent = phase === "rest" ? "Resting · Rep detection paused" : phase === "starting" ? "Starting soon · Rep detection paused" : phase === "complete" ? "Workout complete · Open palm to choose next exercise" : phase === "selecting" ? "Choose your next exercise above" : phase === "moving" ? "Movement detected" : "Waiting for movement";
+  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting · Pose detection paused" : phase === "starting" ? "Get ready · Detection paused" : phase === "complete" ? "Workout complete · Camera ready" : phase === "selecting" ? "Select next exercise" : phase === "moving" ? "Tracking reps" : "Ready";
+  $("timerState").textContent = phase === "rest" ? "GIVE ME FIVE TO START EARLY" : phase === "starting" ? "GET READY · STARTING IN 3" : phase === "complete" ? "OPEN PALM TO CHOOSE NEXT EXERCISE" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · CAMERA STAYS ON" : `AUTO START AT ${targetReps} REPS`;
   $("overlayReps").textContent = `${repCount}/${targetReps}`;
 }
 function selectExercise(key) {
-  if (running) { showToast("Stop the camera before changing exercise."); return; }
+  const cameraActive = running;
+  if (cameraActive && phase !== "selecting") {
+    showToast("Finish the workout, then Give Me Five to choose another exercise.");
+    return;
+  }
   selectedExercise = key;
   document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
-  repCount = 0; setCount = 0; repDetails = []; curlArmState = { left: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 }, right: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 } }; holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
-  applyExerciseSettings(); updateUI();
+  repCount = 0; setCount = 0; repDetails = [];
+  curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0 } };
+  holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null;
+  movementPhase = "idle"; lastRepAt = 0; restDeadline = 0; restStartedAt = 0;
+  applyExerciseSettings();
+  if (cameraActive) {
+    phase = "starting";
+    startDeadline = performance.now() + 3000;
+    lastSpokenCountdown = null;
+    readyGestureLatched = true;
+    $("timerCard").classList.remove("timer-active");
+    $("timerProgress").style.width = "0%";
+    $("timerDisplay").textContent = "00:03";
+    showToast(`${currentExerciseName()} selected · Starting in 3 seconds`);
+    speak(`${currentExerciseName()} selected. Get ready`);
+  } else {
+    phase = "ready";
+    startDeadline = 0;
+  }
+  updateUI();
 }
+
 function angle(a,b,c) {
   const ba = {x:a.x-b.x,y:a.y-b.y}; const bc = {x:c.x-b.x,y:c.y-b.y};
   const dot = ba.x*bc.x + ba.y*bc.y;
@@ -170,17 +196,24 @@ function updateCurlArm(side, metric, now) {
   const bottom = 150, top = 112, holdExit = 128;
   if (state.phase === "idle" && metric.value > bottom) state.phase = "extended";
   if (state.phase === "extended" && metric.value < 138) {
-    state.phase = "flexing"; state.peak = metric.value; state.holdStartedAt = 0;
+    state.phase = "flexing"; state.peak = metric.value; state.holdStartedAt = 0; state.holdCandidateAt = 0;
   }
   if (state.phase === "flexing") {
     state.peak = state.peak === null ? metric.value : Math.min(state.peak, metric.value);
-    if (metric.value <= top) { state.phase = "holding"; state.holdStartedAt = now; }
+    // Confirm the top position briefly before starting the hold clock. The recorded
+    // start is backdated to the first frame inside the hold zone, not the swing-up.
+    if (metric.value <= top) {
+      if (!state.holdCandidateAt) state.holdCandidateAt = now;
+      if (now - state.holdCandidateAt >= 250) { state.phase = "holding"; state.holdStartedAt = state.holdCandidateAt; }
+    } else {
+      state.holdCandidateAt = 0;
+    }
   }
   if (state.phase === "holding") {
     state.peak = state.peak === null ? metric.value : Math.min(state.peak, metric.value);
     if (metric.value > holdExit) {
       const held = state.holdStartedAt ? Math.max(0, (now-state.holdStartedAt)/1000) : 0;
-      state.holdStartedAt = 0; state.phase = "lowering"; state.lastHoldSeconds = held; currentHoldSeconds = held;
+      state.holdStartedAt = 0; state.holdCandidateAt = 0; state.phase = "lowering"; state.lastHoldSeconds = held; currentHoldSeconds = held;
     }
   }
   if (state.phase === "lowering" && metric.value > bottom && now - lastRepAt > 400) {
@@ -212,8 +245,9 @@ function getMetric(lm) {
     const elbows = midpoint(L(13),L(14));
     const visibility = minVis(L(11),L(12),L(13),L(14),L(15),L(16));
     if (visibility < .45) return null;
-    // Positive when wrists are above the shoulder line in image coordinates.
-    return {value: shoulders.y - wrists.y, confidence:visibility, elbowAngle:angle(shoulders,elbows,wrists)};
+    // Positive when wrists are above shoulder level; near zero captures a lateral shoulder-fly position.
+    const torsoSpan = Math.max(.12, Math.abs(midpoint(L(23),L(24)).y - shoulders.y));
+    return {value:(shoulders.y - wrists.y) / torsoSpan, confidence:visibility, elbowAngle:angle(shoulders,elbows,wrists)};
   }
   if (selectedExercise === "chest") {
     // Bench and machine pressing are best tracked from a side / front-side view.
@@ -292,9 +326,10 @@ function updateRepDetection(metric, now) {
       const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "bent"; repPeakMetric = null;
     }
   } else if (selectedExercise === "press") {
-    // One rep: wrists at/below shoulders -> overhead -> back down.
+    // Shared shoulder raise pattern: arms lowered -> shoulder-level or overhead hold -> lowered.
+    // This intentionally accepts both lateral-fly height and overhead-press height.
     if (movementPhase === "idle" && metric.value < cfg.bottom) movementPhase = "down";
-    if (movementPhase === "down" && metric.value > cfg.top) { movementPhase = "up"; startHold(now, metric.value); }
+    if (movementPhase === "down" && metric.value >= cfg.top) { movementPhase = "up"; startHold(now, metric.value); }
     if (movementPhase === "up") startHold(now, metric.value);
     if (movementPhase === "up" && metric.value < cfg.bottom && now-lastRepAt > 650) {
       const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "down"; repPeakMetric = null;
@@ -421,14 +456,22 @@ function tickStartCountdown(now) {
   }
 }
 function detectReadyGesture(now) {
-  if (phase !== "rest" || !handLandmarker || now - lastReadyGestureAt < 1200) return;
+  if (!["rest", "complete"].includes(phase) || !handLandmarker || now - lastReadyGestureAt < 650) return;
   try {
     const result = handLandmarker.detectForVideo(video, now);
     const hands = result.landmarks || [];
     const openPalm = hands.some(isOpenPalm);
     if (openPalm && !readyGestureLatched) {
       readyGestureLatched = true; lastReadyGestureAt = now;
-      beginStartCountdown(now, "Give Me Five");
+      if (phase === "rest") {
+        beginStartCountdown(now, "Give Me Five");
+      } else if (phase === "complete") {
+        phase = "selecting";
+        showToast("Give Me Five detected · Choose your next exercise above");
+        updateUI();
+        const setup = document.querySelector(".setup");
+        setup?.scrollIntoView({behavior:"smooth", block:"start"});
+      }
     }
     if (!openPalm) readyGestureLatched = false;
   } catch (err) { console.warn("Ready gesture detection unavailable", err); }
@@ -550,26 +593,30 @@ function loop() {
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const now = performance.now();
-    try {
-      const result = landmarker.detectForVideo(video, now);
-      if (result.landmarks?.length) {
-        const lm=result.landmarks[0]; drawPose(lm);
-        const metric=getMetric(lm); poseVisible=!!metric;
-        $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
-        $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"MOVE INTO FULL VIEW";
-        if (phase !== "rest" && phase !== "starting" && phase !== "complete") {
+    if (!["rest", "starting", "complete", "selecting"].includes(phase)) {
+      try {
+        const result = landmarker.detectForVideo(video, now);
+        if (result.landmarks?.length) {
+          const lm=result.landmarks[0]; drawPose(lm);
+          const metric=getMetric(lm); poseVisible=!!metric;
+          $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
+          $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"MOVE INTO FULL VIEW";
           if (selectedExercise === "curl") {
             const arms = getCurlArmMetrics(lm);
             if (arms.left || arms.right) { lastPoseAt=now; updateCurlArm("left",arms.left,now); updateCurlArm("right",arms.right,now); }
           } else if (metric) { lastPoseAt=now; updateRepDetection(metric,now); }
+        } else {
+          poseVisible=false; ctx.clearRect(0,0,canvas.width,canvas.height); $("visibilityState").textContent="Not found"; $("poseStatus").textContent="FULL BODY NOT DETECTED";
         }
-      } else {
-        poseVisible=false; ctx.clearRect(0,0,canvas.width,canvas.height); $("visibilityState").textContent="Not found"; $("poseStatus").textContent="FULL BODY NOT DETECTED";
-      }
-    } catch(err) { console.error("Pose inference error",err); }
+      } catch(err) { console.error("Pose inference error",err); }
+    } else if (phase === "rest") {
+      $("poseStatus").textContent = "RESTING · POSE DETECTION PAUSED";
+    } else if (phase === "complete" || phase === "selecting") {
+      $("poseStatus").textContent = "WORKOUT COMPLETE · OPEN PALM TO SELECT";
+    }
     frameCounter++;
     if (now-fpsStarted>=1000) { $("fpsStatus").textContent=`${Math.round(frameCounter*1000/(now-fpsStarted))} FPS`; frameCounter=0;fpsStarted=now; }
-    if (phase === "rest") detectReadyGesture(now);
+    if (phase === "rest" || phase === "complete") detectReadyGesture(now);
     tickRest(now);
     tickStartCountdown(now);
     const activeHoldStartedAt = getLiveHoldStartedAt();
@@ -584,10 +631,13 @@ function loop() {
 
 document.querySelectorAll(".exercise-card").forEach(btn=>btn.addEventListener("click",()=>selectExercise(btn.dataset.exercise)));
 $("chestVariant").addEventListener("change", e => {
-  if (running) { showToast("Stop the camera before changing chest press type."); e.target.value = selectedChestVariant; return; }
+  if (running && !["selecting", "starting"].includes(phase)) { showToast("Choose the chest press variation after Give Me Five."); e.target.value = selectedChestVariant; return; }
   selectedChestVariant = e.target.value;
-  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null; phase = "ready"; movementPhase = "idle"; lastRepAt = 0;
-  applyExerciseSettings(); updateUI();
+  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null; movementPhase = "idle"; lastRepAt = 0;
+  applyExerciseSettings();
+  if (running) { phase = "starting"; startDeadline = performance.now() + 3000; lastSpokenCountdown = null; readyGestureLatched = true; showToast(`${currentExerciseName()} selected · Starting in 3 seconds`); }
+  else phase = "ready";
+  updateUI();
 });
 $("customizeToggle").addEventListener("click",()=>{
   const panel=$("customSettings"); const open=panel.hidden; panel.hidden=!open;

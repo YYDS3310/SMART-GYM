@@ -1,4 +1,4 @@
-# SmartGym V1.9.3 — Phone Edition
+# SmartGym V1.9.4 — Phone Edition
 
 A static, mobile-first workout assistant using on-device MediaPipe Pose Landmarker.
 
@@ -43,7 +43,15 @@ The app requires HTTPS for camera access and an internet connection to load Medi
 Note: single-arm selection is based on pose landmark visibility. It is an estimate and should be tested with the phone framing the working arm clearly.
 
 
-## V1.9.3 UI startup fix
+## V1.9.4 UI startup fix
 - MediaPipe is now loaded only after the user presses Start Camera.
 - A MediaPipe CDN/import failure will no longer prevent exercise selection, customization, settings, and history controls from initializing.
-- Service worker cache version updated to v1.9.3.
+- Service worker cache version updated to v1.9.4.
+
+
+## V1.9.4 changes
+- After the final set and rest period, Give Me Five opens next-exercise selection while keeping the camera running.
+- Selecting the next exercise loads its saved preset and starts a 3-second countdown without restarting the camera.
+- Rest and completed states pause pose inference; hand detection remains active for the Give Me Five gesture.
+- Curl hold timing begins only after reaching the more contracted top position.
+- Shoulder Press and Shoulder Fly are combined into one Shoulder Press / Fly movement option using a shared shoulder-raise detector. The detector accepts shoulder-level and overhead raises and does not distinguish the exercise subtype.
