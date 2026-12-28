@@ -1,4 +1,4 @@
-# SmartGym V1.9.4 — Phone Edition
+# SmartGym V1.9.5 — Phone Edition
 
 A static, mobile-first workout assistant using on-device MediaPipe Pose Landmarker.
 
@@ -43,15 +43,29 @@ The app requires HTTPS for camera access and an internet connection to load Medi
 Note: single-arm selection is based on pose landmark visibility. It is an estimate and should be tested with the phone framing the working arm clearly.
 
 
-## V1.9.4 UI startup fix
+## V1.9.5 UI startup fix
 - MediaPipe is now loaded only after the user presses Start Camera.
 - A MediaPipe CDN/import failure will no longer prevent exercise selection, customization, settings, and history controls from initializing.
 - Service worker cache version updated to v1.9.4.
 
 
-## V1.9.4 changes
+## V1.9.5 changes
 - After the final set and rest period, Give Me Five opens next-exercise selection while keeping the camera running.
 - Selecting the next exercise loads its saved preset and starts a 3-second countdown without restarting the camera.
 - Rest and completed states pause pose inference; hand detection remains active for the Give Me Five gesture.
 - Curl hold timing begins only after reaching the more contracted top position.
 - Shoulder Press and Shoulder Fly are combined into one Shoulder Press / Fly movement option using a shared shoulder-raise detector. The detector accepts shoulder-level and overhead raises and does not distinguish the exercise subtype.
+
+
+## V1.9.5 updates
+- Final set completes immediately without starting a final rest timer.
+- During an active set, one Give Me Five asks for confirmation; a second Give Me Five within 8 seconds confirms and opens exercise selection. If not confirmed, the prompt cancels and the set resumes.
+- After selecting a new exercise, the camera remains active and the new exercise starts after the existing 3-second countdown. Stop Camera remains available to exit.
+- Customize controls use native select pickers (iPhone-style scrolling selection) for reps, sets, and rest seconds.
+
+
+## V1.9.5 changes
+- The final set completes immediately; no final rest countdown is started.
+- During an active exercise, the first open-palm Give Me Five asks for exit confirmation. A second open-palm gesture within 8 seconds confirms and opens exercise selection; otherwise the prompt cancels and the workout resumes.
+- The camera stays on while choosing the next exercise. Stop Camera remains available to exit.
+- Reps, sets, and rest duration are native select controls designed to use the iPhone picker interaction. Rest duration is adjustable from 0 to 300 seconds in 5-second increments.

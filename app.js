@@ -75,6 +75,8 @@ let restDuration = 60;
 let startDeadline = 0;
 let lastReadyGestureAt = 0;
 let readyGestureLatched = false;
+let exitConfirmDeadline = 0;
+let phaseBeforeExitConfirm = "ready";
 let lastPoseAt = 0;
 let poseVisible = false;
 let lastMetric = null;
@@ -95,7 +97,7 @@ function loadHistory() { try { return JSON.parse(localStorage.getItem(STORAGE_KE
 function loadSettings() { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch { return {}; } }
 function settingsKey() { return selectedExercise === "chest" ? `chest-${selectedChestVariant}` : selectedExercise; }
 function activePreset() { return exercisePresets[settingsKey()]; }
-function applyExerciseSettings() { const preset=activePreset(); const saved=savedSettings[settingsKey()] || preset; targetReps=Number(saved.reps)||preset.reps; targetSets=Number(saved.sets)||preset.sets; restDuration=Number(saved.rest)||preset.rest; $("targetReps").value=targetReps; $("targetSets").value=targetSets; $("restDuration").value=String(restDuration); updatePresetSummary(); }
+function applyExerciseSettings() { const preset=activePreset(); const saved=savedSettings[settingsKey()] || preset; targetReps=Number.isFinite(Number(saved.reps)) ? Number(saved.reps) : preset.reps; targetSets=Number.isFinite(Number(saved.sets)) ? Number(saved.sets) : preset.sets; restDuration=Number.isFinite(Number(saved.rest)) ? Number(saved.rest) : preset.rest; $("targetReps").value=String(targetReps); $("targetSets").value=String(targetSets); $("restDuration").value=String(restDuration); updatePresetSummary(); }
 function saveExerciseSettings() { savedSettings[settingsKey()]={reps:targetReps,sets:targetSets,rest:restDuration}; localStorage.setItem(SETTINGS_KEY,JSON.stringify(savedSettings)); updatePresetSummary(); }
 function updatePresetSummary() { $("presetSummary").textContent=`${targetReps} reps · ${targetSets} sets · ${restDuration} sec rest`; }
 function saveHistory() { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 50))); renderHistory(); }
@@ -125,9 +127,9 @@ function updateUI() {
   if ($("overlaySide")) $("overlaySide").textContent = selectedExercise === "curl" ? `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}` : "BOTH SIDES";
   $("overlayTimer").textContent = $("timerDisplay").textContent;
     if ($("overlaySide") && selectedExercise === "curl") $("overlaySide").textContent = `LEFT ${curlArmState.left.reps} · RIGHT ${curlArmState.right.reps}`;
-  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GIVE ME FIVE TO START" : phase === "starting" ? "GET READY" : phase === "complete" ? "WORKOUT COMPLETE" : phase === "selecting" ? "CHOOSE NEXT EXERCISE" : "REST TIMER";
+  $("overlayTimerLabel").textContent = phase === "rest" ? "RESTING · GIVE ME FIVE TO START" : phase === "starting" ? "GET READY" : phase === "complete" ? "WORKOUT COMPLETE" : phase === "selecting" ? "CHOOSE NEXT EXERCISE" : phase === "confirm-exit" ? "GIVE ME FIVE AGAIN TO CONFIRM" : "REST TIMER";
   if ($("overlayInstruction")) {
-    $("overlayInstruction").textContent = phase === "rest" ? "REST: movement detection paused · Open palm to start early" : phase === "complete" ? "WORKOUT COMPLETE · Open palm to choose another exercise" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · Camera stays on" : phase === "starting" ? "GET READY · Movement detection paused" : "MOVE THROUGH A CONTROLLED RANGE";
+    $("overlayInstruction").textContent = phase === "rest" ? "REST: movement detection paused · Open palm to start early" : phase === "complete" ? "WORKOUT COMPLETE · Open palm to choose another exercise" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · Camera stays on" : phase === "confirm-exit" ? "ARE YOU SURE YOU WANT TO EXIT? GIVE ME FIVE AGAIN" : phase === "starting" ? "GET READY · Movement detection paused" : "MOVE THROUGH A CONTROLLED RANGE";
   }
   $("exerciseLabel").textContent = currentExerciseName();
   $("guideTitle").textContent = currentExerciseName();
@@ -136,9 +138,9 @@ function updateUI() {
     $("chestVariantRow").hidden = selectedExercise !== "chest";
     $("chestVariantNote").textContent = selectedExercise === "chest" ? chestVariants[selectedChestVariant].camera : "";
   }
-  $("repHint").textContent = phase === "rest" ? "Resting · Rep detection paused" : phase === "starting" ? "Starting soon · Rep detection paused" : phase === "complete" ? "Workout complete · Open palm to choose next exercise" : phase === "selecting" ? "Choose your next exercise above" : phase === "moving" ? "Movement detected" : "Waiting for movement";
-  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting · Pose detection paused" : phase === "starting" ? "Get ready · Detection paused" : phase === "complete" ? "Workout complete · Camera ready" : phase === "selecting" ? "Select next exercise" : phase === "moving" ? "Tracking reps" : "Ready";
-  $("timerState").textContent = phase === "rest" ? "GIVE ME FIVE TO START EARLY" : phase === "starting" ? "GET READY · STARTING IN 3" : phase === "complete" ? "OPEN PALM TO CHOOSE NEXT EXERCISE" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · CAMERA STAYS ON" : `AUTO START AT ${targetReps} REPS`;
+  $("repHint").textContent = phase === "rest" ? "Resting · Rep detection paused" : phase === "starting" ? "Starting soon · Rep detection paused" : phase === "complete" ? "Workout complete · Open palm to choose next exercise" : phase === "selecting" ? "Choose your next exercise above" : phase === "confirm-exit" ? "Are you sure? Give Me Five again to stop this exercise" : phase === "moving" ? "Movement detected" : "Waiting for movement";
+  $("detectionState").textContent = !running ? "Not started" : phase === "rest" ? "Resting · Pose detection paused" : phase === "starting" ? "Get ready · Detection paused" : phase === "complete" ? "Workout complete · Camera ready" : phase === "selecting" ? "Select next exercise" : phase === "confirm-exit" ? "Confirm exit with another open palm" : phase === "moving" ? "Tracking reps" : "Ready";
+  $("timerState").textContent = phase === "rest" ? "GIVE ME FIVE TO START EARLY" : phase === "starting" ? "GET READY · STARTING IN 3" : phase === "complete" ? "OPEN PALM TO CHOOSE NEXT EXERCISE" : phase === "selecting" ? "CHOOSE AN EXERCISE ABOVE · CAMERA STAYS ON" : phase === "confirm-exit" ? "GIVE ME FIVE AGAIN TO CONFIRM EXIT" : `AUTO START AT ${targetReps} REPS`;
   $("overlayReps").textContent = `${repCount}/${targetReps}`;
 }
 function selectExercise(key) {
@@ -456,7 +458,8 @@ function tickStartCountdown(now) {
   }
 }
 function detectReadyGesture(now) {
-  if (!["rest", "complete"].includes(phase) || !handLandmarker || now - lastReadyGestureAt < 650) return;
+  const gesturePhases = ["rest", "complete", "ready", "moving", "confirm-exit"];
+  if (!gesturePhases.includes(phase) || !handLandmarker || now - lastReadyGestureAt < 650) return;
   try {
     const result = handLandmarker.detectForVideo(video, now);
     const hands = result.landmarks || [];
@@ -467,14 +470,25 @@ function detectReadyGesture(now) {
         beginStartCountdown(now, "Give Me Five");
       } else if (phase === "complete") {
         phase = "selecting";
-        showToast("Give Me Five detected · Choose your next exercise above");
-        updateUI();
-        const setup = document.querySelector(".setup");
-        setup?.scrollIntoView({behavior:"smooth", block:"start"});
+        showToast("Choose another exercise, or stop the camera to exit.");
+        updateUI(); document.querySelector(".setup")?.scrollIntoView({behavior:"smooth", block:"start"});
+      } else if (phase === "confirm-exit") {
+        phase = "selecting"; exitConfirmDeadline = 0;
+        showToast("Exercise stopped. Choose another exercise or stop the camera to exit.");
+        updateUI(); document.querySelector(".setup")?.scrollIntoView({behavior:"smooth", block:"start"});
+      } else if (["ready", "moving"].includes(phase)) {
+        phaseBeforeExitConfirm = phase; phase = "confirm-exit"; exitConfirmDeadline = now + 8000;
+        showToast("Are you sure you want to exit? Give Me Five again to confirm."); updateUI();
       }
     }
     if (!openPalm) readyGestureLatched = false;
   } catch (err) { console.warn("Ready gesture detection unavailable", err); }
+}
+function tickExitConfirmation(now) {
+  if (phase === "confirm-exit" && exitConfirmDeadline && now >= exitConfirmDeadline) {
+    phase = phaseBeforeExitConfirm; exitConfirmDeadline = 0; readyGestureLatched = false;
+    showToast("Exit cancelled. Continue your set."); updateUI();
+  }
 }
 
 function registerRep(now, holdSeconds = 0, score = 75, side = null) {
@@ -493,9 +507,23 @@ function finishSet() {
   saveHistory();
   if (selectedExercise === "curl") curlArmState = { left: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 }, right: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 } };
   playSetCompleteCue(); speak("Set complete");
-  repDetails = []; phase = "rest"; lastSpokenCountdown = null; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
-  $("timerCard").classList.add("timer-active");
-  updateUI(); showToast(setCount >= targetSets ? `All ${targetSets} sets completed!` : `Set ${setCount}/${targetSets} completed · Rest started`);
+  repDetails = []; lastSpokenCountdown = null;
+  if (setCount >= targetSets) {
+    phase = "complete"; restStartedAt = 0; restDeadline = 0;
+    $("timerDisplay").textContent = "00:00"; $("timerProgress").style.width = "100%";
+    $("timerCard").classList.remove("timer-active");
+    speak("Workout complete. No rest needed. Open your palm to choose another exercise.");
+    showToast(`All ${targetSets} sets completed · No final rest needed`);
+  } else if (restDuration <= 0) {
+    phase = "rest"; restStartedAt = performance.now(); restDeadline = restStartedAt;
+    $("timerCard").classList.add("timer-active");
+    beginStartCountdown(performance.now(), "Rest complete");
+  } else {
+    phase = "rest"; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
+    $("timerCard").classList.add("timer-active");
+    showToast(`Set ${setCount}/${targetSets} completed · Rest started`);
+  }
+  updateUI();
   if (navigator.vibrate) navigator.vibrate([100,60,100]);
 }
 function cancelRestForNewSet() {
@@ -593,7 +621,7 @@ function loop() {
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const now = performance.now();
-    if (!["rest", "starting", "complete", "selecting"].includes(phase)) {
+    if (!["rest", "starting", "complete", "selecting", "confirm-exit"].includes(phase)) {
       try {
         const result = landmarker.detectForVideo(video, now);
         if (result.landmarks?.length) {
@@ -613,10 +641,13 @@ function loop() {
       $("poseStatus").textContent = "RESTING · POSE DETECTION PAUSED";
     } else if (phase === "complete" || phase === "selecting") {
       $("poseStatus").textContent = "WORKOUT COMPLETE · OPEN PALM TO SELECT";
+    } else if (phase === "confirm-exit") {
+      $("poseStatus").textContent = "CONFIRM EXIT · OPEN PALM AGAIN";
     }
     frameCounter++;
     if (now-fpsStarted>=1000) { $("fpsStatus").textContent=`${Math.round(frameCounter*1000/(now-fpsStarted))} FPS`; frameCounter=0;fpsStarted=now; }
-    if (phase === "rest" || phase === "complete") detectReadyGesture(now);
+    if (["rest", "complete", "ready", "moving", "confirm-exit"].includes(phase)) detectReadyGesture(now);
+    tickExitConfirmation(now);
     tickRest(now);
     tickStartCountdown(now);
     const activeHoldStartedAt = getLiveHoldStartedAt();
@@ -647,7 +678,7 @@ $("customizeToggle").addEventListener("click",()=>{
 function commitCustomSettings() {
   targetReps=Math.max(1,Math.min(50,Number($("targetReps").value)||activePreset().reps));
   targetSets=Math.max(1,Math.min(20,Number($("targetSets").value)||activePreset().sets));
-  restDuration=Number($("restDuration").value)||activePreset().rest;
+  restDuration=Math.max(0,Math.min(300,Number($("restDuration").value)));
   $("targetReps").value=targetReps; $("targetSets").value=targetSets;
   saveExerciseSettings(); updateUI();
 }
