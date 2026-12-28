@@ -96,3 +96,6 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--green);outline
  .camera-overlay-top{top:8px;left:8px;right:8px;padding:10px}.camera-overlay-bottom{left:8px;right:8px;bottom:30px;padding:9px 10px}
  .camera-overlay-metrics strong{font-size:29px}.camera-overlay-bottom>div strong{font-size:32px}
 }
+
+/* V1.4 camera and audio controls */
+.camera-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#10161d}.camera-options .field{display:flex;flex-direction:column;gap:7px;color:var(--muted);font-size:11px;font-weight:700}.camera-options select{width:100%;min-width:0;padding:11px 9px;border:1px solid #303b47;border-radius:9px;background:#0e1319;color:#f3f6f8;font-size:12px}@media(max-width:360px){.camera-options{grid-template-columns:1fr}}

@@ -51,6 +51,12 @@ let selectedExercise = "curl";
 let selectedChestVariant = "machine";
 let landmarker = null;
 let cameraStream = null;
+let availableFrontCameras = [];
+let audioContext = null;
+let audioUnlocked = false;
+let lastSpokenCountdown = null;
+let selectedCameraId = "auto";
+let audioMode = localStorage.getItem("smartgym-audio-mode-v1") || "voice";
 let running = false;
 let rafId = null;
 let lastVideoTime = -1;
@@ -208,10 +214,79 @@ function updateRepDetection(metric, now) {
     }
   }
 }
+function unlockAudio() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioContext) audioContext = new AudioCtx();
+    if (audioContext.state === "suspended") audioContext.resume();
+    audioUnlocked = true;
+  } catch (err) { console.warn("Audio unavailable", err); }
+}
+function tone(frequency=880, duration=.12, delay=0, volume=.12) {
+  if (audioMode === "off" || !audioContext || !audioUnlocked) return;
+  try {
+    const start = audioContext.currentTime + delay;
+    const osc = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    osc.type = "sine"; osc.frequency.setValueAtTime(frequency, start);
+    gain.gain.setValueAtTime(.0001, start);
+    gain.gain.exponentialRampToValueAtTime(volume, start + .012);
+    gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+    osc.connect(gain); gain.connect(audioContext.destination);
+    osc.start(start); osc.stop(start + duration + .02);
+  } catch {}
+}
+function speak(text) {
+  if (audioMode !== "voice" || !audioUnlocked || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(String(text));
+    utterance.lang = "en-US"; utterance.rate = 0.9; utterance.pitch = 1;
+    window.speechSynthesis.speak(utterance);
+  } catch {}
+}
+function playRepCue() { tone(740,.075,0,.075); }
+function playSetCompleteCue() { tone(880,.16,0,.13); tone(1175,.24,.19,.13); }
+function playStartCue() { tone(660,.13,0,.12); tone(990,.22,.17,.13); }
+function applyAudioMode() {
+  const select = $("audioMode"); if (select) select.value = audioMode;
+  localStorage.setItem("smartgym-audio-mode-v1", audioMode);
+}
+async function findFrontCameras() {
+  if (!navigator.mediaDevices?.enumerateDevices) return [];
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  return devices.filter(d => d.kind === "videoinput" && (/front|user|facetime|selfie/i.test(d.label) || /front.*ultra.?wide|ultra.?wide.*front/i.test(d.label)));
+}
+async function openPreferredCamera() {
+  const base = { audio:false, video:{ facingMode:{ideal:"user"}, width:{ideal:1080}, height:{ideal:1920}, aspectRatio:{ideal:9/16}, frameRate:{ideal:30,max:30} } };
+  cameraStream = await navigator.mediaDevices.getUserMedia(base);
+  // Permission unlocks device labels. Prefer an explicitly labelled front ultra-wide input if Safari exposes one.
+  availableFrontCameras = await findFrontCameras();
+  const ultra = availableFrontCameras.find(d => /ultra.?wide|front.*wide|wide.*front/i.test(d.label));
+  const requestedId = selectedCameraId !== "auto" ? selectedCameraId : ultra?.deviceId;
+  if (requestedId && requestedId !== cameraStream.getVideoTracks()[0]?.getSettings?.().deviceId) {
+    const first = cameraStream; cameraStream = null; first.getTracks().forEach(t=>t.stop());
+    try { cameraStream = await navigator.mediaDevices.getUserMedia({audio:false,video:{deviceId:{exact:requestedId},width:{ideal:1080},height:{ideal:1920},aspectRatio:{ideal:9/16},frameRate:{ideal:30,max:30}}}); }
+    catch (err) { console.warn("Preferred front lens unavailable; using default front camera", err); cameraStream = await navigator.mediaDevices.getUserMedia(base); selectedCameraId = "auto"; }
+  }
+  populateCameraChoices();
+}
+function populateCameraChoices() {
+  const select = $("cameraLens"); if (!select) return;
+  const current = selectedCameraId;
+  select.innerHTML = '<option value="auto">Auto · widest available</option>';
+  availableFrontCameras.forEach((device, index) => {
+    const option = document.createElement("option"); option.value = device.deviceId;
+    option.textContent = device.label || `Front camera ${index+1}`; select.appendChild(option);
+  });
+  if ([...select.options].some(o=>o.value===current)) select.value=current; else select.value="auto";
+}
+
 function registerRep(now) {
   if (phase === "complete") return;
   if (phase === "rest") cancelRestForNewSet();
-  repCount += 1; phase = "moving"; lastRepAt = now; lastPoseAt = now;
+  repCount += 1; playRepCue(); phase = "moving"; lastRepAt = now; lastPoseAt = now;
   $("repCount").textContent = repCount; $("repHint").textContent = "Movement detected";
   $("detectionState").textContent = "Tracking reps";
   updateUI();
@@ -222,7 +297,8 @@ function finishSet() {
   setCount += 1;
   history.unshift({exercise:currentExerciseName(),set:setCount,reps:repCount,date:new Date().toISOString()});
   saveHistory();
-  phase = "rest"; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
+  playSetCompleteCue(); speak("Set complete");
+  phase = "rest"; lastSpokenCountdown = null; restStartedAt = performance.now(); restDeadline = restStartedAt + restDuration*1000;
   $("timerCard").classList.add("timer-active");
   updateUI(); showToast(setCount >= targetSets ? `All ${targetSets} sets completed!` : `Set ${setCount}/${targetSets} completed · Rest started`);
   if (navigator.vibrate) navigator.vibrate([100,60,100]);
@@ -240,12 +316,18 @@ function tickRest(now) {
   $("timerDisplay").textContent = `${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;
   const elapsed = Math.max(0, now-restStartedAt);
   $("timerProgress").style.width = `${Math.min(100,elapsed/(restDuration*1000)*100)}%`;
+  if (seconds <= 3 && seconds >= 1 && lastSpokenCountdown !== seconds) {
+    lastSpokenCountdown = seconds;
+    if (audioMode === "voice") speak(String(seconds));
+    tone(seconds===1?1046:760,.11,0,.11);
+  }
   if (seconds <= 0) {
     phase = setCount >= targetSets ? "complete" : "ready"; repCount = 0; movementPhase = "idle"; restDeadline = 0;
     $("timerDisplay").textContent = "00:00"; $("timerCard").classList.remove("timer-active");
     updateUI(); showToast(setCount >= targetSets ? "Workout complete · Great work!" : "Rest complete · Ready for your next set");
+    if (setCount < targetSets) { speak("Start"); playStartCue(); }
+    else { speak("Workout complete. Great work."); playSetCompleteCue(); }
     if (navigator.vibrate) navigator.vibrate([250,100,250,100,450]);
-    playBeep();
   }
 }
 function playBeep() {
@@ -271,7 +353,7 @@ async function startCamera() {
   if (!window.isSecureContext) { showToast("Camera requires HTTPS or localhost."); return; }
   try {
     $("startCamera").disabled = true; $("startCamera").textContent = "Opening camera…";
-    cameraStream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"user"},width:{ideal:1080},height:{ideal:1920},aspectRatio:{ideal:9/16},frameRate:{ideal:24,max:30}}});
+    await openPreferredCamera();
     video.muted = true; video.autoplay = true; video.playsInline = true;
     video.setAttribute("playsinline", ""); video.setAttribute("autoplay", ""); video.setAttribute("muted", "");
     video.srcObject = cameraStream;
@@ -349,11 +431,16 @@ $("resetPreset").addEventListener("click",()=>{
   delete savedSettings[settingsKey()]; localStorage.setItem(SETTINGS_KEY,JSON.stringify(savedSettings));
   applyExerciseSettings(); updateUI(); showToast("Exercise preset restored");
 });
-$("startCamera").addEventListener("click",startCamera);
+$("startCamera").addEventListener("click",()=>{ unlockAudio(); startCamera(); });
+$("audioMode").addEventListener("change", e=>{ audioMode=e.target.value; applyAudioMode(); if(audioMode!=="off"){unlockAudio();tone(880,.09);} });
+$("cameraLens").addEventListener("change", async e=>{
+  selectedCameraId=e.target.value;
+  if(running || cameraStream){ showToast("Stop the camera, then restart to change lens."); return; }
+});
 $("stopCamera").addEventListener("click",stopCamera);
 $("clearHistory").addEventListener("click",()=>{if(confirm("Clear all locally saved workout sets?")){history=[];saveHistory();showToast("Local history cleared");}});
 window.addEventListener("beforeunload",()=>{stopCamera();landmarker?.close();});
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(err => console.warn("Service worker unavailable", err)));
 }
-renderHistory(); applyExerciseSettings(); updateUI();
+renderHistory(); applyExerciseSettings(); applyAudioMode(); updateUI();
