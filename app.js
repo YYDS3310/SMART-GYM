@@ -178,21 +178,14 @@ function completePlannerItem(id) {
   journalEntries.unshift({id:`journal-${Date.now()}`,name:item.workoutName,source:"Manual / Planner",completedAt:new Date().toISOString(),exercises:[{name:item.exercise,equipment:item.equipment||"",sets:Math.max(1,Number(actualSets)||item.sets),reps:Math.max(0,Number(actualReps)||0),weight:actualWeight.trim()===""?null:Number(actualWeight),setDetails:Array.from({length:Math.max(1,Number(actualSets)||item.sets)},(_,i)=>({set:i+1,reps:Math.max(0,Number(actualReps)||0),weight:actualWeight.trim()===""?null:Number(actualWeight)}))}]});
   savePlanner(); saveJournal(); showToast("Completed plan moved to Journal");
 }
-function startTabata() {
-  const work=Math.max(1,Math.min(3600,Number($("tabataWork").value)||60));
-  const rest=Math.max(0,Math.min(3600,Number($("tabataRest").value)||0));
-  const rounds=Math.max(1,Math.min(99,Number($("tabataRounds").value)||8));
-  localStorage.setItem(TABATA_KEY,JSON.stringify({work,rest,rounds}));
-  if(tabataTimerId)clearInterval(tabataTimerId);
-  tabataRoundNow=1;tabataPhaseNow="work";tabataRemaining=work;tabataPaused=false;tabataEndAt=Date.now()+work*1000;
-  tabataTimerId=setInterval(tickTabata,200);renderTabata();
-}
+function getHiitSettings(){const v=id=>Number($(id).dataset.value||0);return {work:v("workMinutesWheel")*60+v("workSecondsWheel"),rest:v("restMinutesWheel")*60+v("restSecondsWheel"),rounds:v("roundsWheel")};}
+function startTabata(){const {work,rest,rounds}=getHiitSettings();if(work<1){showToast("Work duration must be at least 1 second");return;}localStorage.setItem(TABATA_KEY,JSON.stringify({work,rest,rounds}));if(tabataTimerId)clearInterval(tabataTimerId);tabataRoundNow=1;tabataPhaseNow="work";tabataRemaining=work;tabataPaused=false;tabataEndAt=Date.now()+work*1000;tabataTimerId=setInterval(tickTabata,200);renderTabata();}
 function renderTabata() {
   if(!$("tabataClock"))return;
   const seconds=Math.max(0,Math.ceil(tabataRemaining));
   $("tabataClock").textContent=`${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;
   $("tabataPhase").textContent=tabataPhaseNow==="ready"?"READY":tabataPhaseNow==="work"?"WORK":tabataPhaseNow==="rest"?"REST":tabataPhaseNow==="paused"?"PAUSED":"COMPLETE";
-  $("tabataRound").textContent=`ROUND ${tabataRoundNow} / ${Math.max(1,Number($("tabataRounds").value)||8)}`;
+  $("tabataRound").textContent=`ROUND ${tabataRoundNow} / ${getHiitSettings().rounds}`;
   $("tabataStart").disabled=tabataPhaseNow==="work"||tabataPhaseNow==="rest";
   $("tabataPause").disabled=tabataPhaseNow==="ready"||tabataPhaseNow==="complete";
   $("tabataPause").textContent=tabataPaused?"Resume":"Pause";
@@ -201,11 +194,11 @@ function tickTabata() {
   if(tabataPaused)return;
   tabataRemaining=Math.max(0,(tabataEndAt-Date.now())/1000);
   if(tabataRemaining<=0) {
-    const work=Math.max(1,Number($("tabataWork").value)||60),rest=Math.max(0,Number($("tabataRest").value)||0),rounds=Math.max(1,Number($("tabataRounds").value)||8);
+    const {work,rest,rounds}=getHiitSettings();
     if(tabataPhaseNow==="work"&&rest>0){tabataPhaseNow="rest";tabataRemaining=rest;}
     else if(tabataPhaseNow==="rest"&&tabataRoundNow<rounds){tabataRoundNow++;tabataPhaseNow="work";tabataRemaining=work;}
     else if(tabataPhaseNow==="work"&&tabataRoundNow<rounds){tabataRoundNow++;tabataPhaseNow="work";tabataRemaining=work;}
-    else {tabataPhaseNow="complete";tabataRemaining=0;clearInterval(tabataTimerId);tabataTimerId=null;showToast("Tabata complete");renderTabata();return;}
+    else {tabataPhaseNow="complete";tabataRemaining=0;clearInterval(tabataTimerId);tabataTimerId=null;showToast("HIIT complete");renderTabata();return;}
     tabataEndAt=Date.now()+tabataRemaining*1000;
   }
   renderTabata();
@@ -217,12 +210,17 @@ function pauseTabata() {
   renderTabata();
 }
 function resetTabata() {
-  if(tabataTimerId)clearInterval(tabataTimerId);tabataTimerId=null;tabataPaused=false;tabataPhaseNow="ready";tabataRoundNow=0;tabataRemaining=Math.max(1,Number($("tabataWork").value)||60);renderTabata();
+  if(tabataTimerId)clearInterval(tabataTimerId);tabataTimerId=null;tabataPaused=false;tabataPhaseNow="ready";tabataRoundNow=0;tabataRemaining=getHiitSettings().work||60;renderTabata();
 }
+let wheelAudioContext=null;
+function playWheelTick(){try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;wheelAudioContext=wheelAudioContext||new AC();if(wheelAudioContext.state==="suspended")wheelAudioContext.resume();const o=wheelAudioContext.createOscillator(),g=wheelAudioContext.createGain();o.type="sine";o.frequency.value=1050;g.gain.setValueAtTime(.0001,wheelAudioContext.currentTime);g.gain.exponentialRampToValueAtTime(.035,wheelAudioContext.currentTime+.004);g.gain.exponentialRampToValueAtTime(.0001,wheelAudioContext.currentTime+.028);o.connect(g);g.connect(wheelAudioContext.destination);o.start();o.stop(wheelAudioContext.currentTime+.032);}catch{}}
+function makeWheel(id,max,initial,offset=0){const root=$(id);root.innerHTML="";for(let i=0;i<=max;i++){const el=document.createElement("button");el.type="button";el.className="wheel-item";el.textContent=String(i+offset).padStart(2,"0");el.addEventListener("click",()=>root.scrollTo({top:i*42,behavior:"smooth"}));root.appendChild(el);}root.dataset.value=String(initial+offset);let settle;const update=()=>{const i=Math.max(0,Math.min(max,Math.round(root.scrollTop/42))),v=i+offset;if(Number(root.dataset.value)!==v){root.dataset.value=String(v);playWheelTick();}root.querySelectorAll(".wheel-item").forEach((e,j)=>e.classList.toggle("selected",j===i));};root.addEventListener("scroll",()=>{update();clearTimeout(settle);settle=setTimeout(()=>{const i=Math.max(0,Math.min(max,Math.round(root.scrollTop/42)));root.scrollTo({top:i*42,behavior:"smooth"});root.dataset.value=String(i+offset);},100);},{passive:true});root.scrollTop=initial*42;update();}
+function initHiitWheels(){let v={work:60,rest:3,rounds:8};try{v={...v,...JSON.parse(localStorage.getItem(TABATA_KEY)||"{}")};}catch{}makeWheel("workMinutesWheel",59,Math.floor(v.work/60));makeWheel("workSecondsWheel",59,v.work%60);makeWheel("restMinutesWheel",59,Math.floor(v.rest/60));makeWheel("restSecondsWheel",59,v.rest%60);makeWheel("roundsWheel",29,Math.max(1,Math.min(30,v.rounds))-1,1);}
+function updateCalculators(){const h=Number($("calcHeight").value),w=Number($("calcWeight").value),age=Number($("calcAge").value),sex=$("calcSex").value,activity=Number($("calcActivity").value);if(h>0&&w>0){const bmi=w/((h/100)**2),label=bmi<18.5?"Underweight":bmi<25?"Healthy range":bmi<30?"Overweight":"Obesity range";$("bmiResult").innerHTML=`<span>BMI</span><strong>${bmi.toFixed(1)}</strong><small>${label} · Adult screening categories</small>`;}else $("bmiResult").innerHTML="<span>BMI</span><strong>—</strong><small>Enter valid height and weight</small>";if(h>0&&w>0&&age>0){const bmr=10*w+6.25*h-5*age+(sex==="male"?5:-161),tdee=Math.round(bmr*activity);$("tdeeResult").innerHTML=`<span>Estimated daily calories</span><strong>${tdee.toLocaleString()} kcal</strong><small>BMR ${Math.round(bmr).toLocaleString()} kcal × activity factor ${activity}</small>`;}else $("tdeeResult").innerHTML="<span>Estimated daily calories</span><strong>—</strong><small>Enter valid details</small>";}
 function showPage(pageId) {
   document.querySelectorAll(".app-page").forEach(page=>{const active=page.id===pageId;page.hidden=!active;page.classList.toggle("active",active);});
   document.querySelectorAll(".main-tab").forEach(tab=>tab.classList.toggle("active",tab.dataset.page===pageId));
-  if(pageId==="plannerPage")renderPlanner(); if(pageId==="journalPage")renderJournal(); if(pageId==="progressPage")renderProgress();
+  if(pageId==="plannerPage")renderPlanner(); if(pageId==="journalPage")renderJournal(); if(pageId==="progressPage")renderProgress(); if(pageId==="calculatorsPage")updateCalculators();
 }
 function saveHistory() { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 50))); renderHistory(); }
 function renderHistory() {
@@ -330,12 +328,7 @@ $("journalList").addEventListener("click",e=>{
 $("tabataStart").addEventListener("click",startTabata);
 $("tabataPause").addEventListener("click",pauseTabata);
 $("tabataReset").addEventListener("click",resetTabata);
-try {
-  const savedTabata=JSON.parse(localStorage.getItem(TABATA_KEY)||"null");
-  if(savedTabata){$("tabataWork").value=savedTabata.work;$("tabataRest").value=savedTabata.rest;$("tabataRounds").value=savedTabata.rounds;}
-} catch {}
-tabataRemaining=Math.max(1,Number($("tabataWork").value)||60);
-renderTabata();renderPlanner();renderJournal();renderProgress();
+initHiitWheels();tabataRemaining=getHiitSettings().work||60;renderTabata();renderPlanner();renderJournal();renderProgress();["calcHeight","calcWeight","calcAge","calcSex","calcActivity"].forEach(id=>$(id).addEventListener("input",updateCalculators));["calcSex","calcActivity"].forEach(id=>$(id).addEventListener("change",updateCalculators));updateCalculators();
 $("planDate").value=localDateValue();
 
 document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));

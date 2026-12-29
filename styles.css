@@ -173,3 +173,21 @@ html, body, .app-shell, .history, #historyList { overflow-anchor: none; }
 
 .set-detail-line{padding-left:12px;color:#aab7c1!important}
 .inline-edit{display:inline;padding:0 3px;color:var(--green);text-decoration:underline}
+
+/* V1.10.1 HIIT iPhone-style wheels and calculators */
+.hiit-config{display:grid;grid-template-columns:1fr 1fr .7fr;gap:14px;margin-top:20px}
+.wheel-group{min-width:0;background:#10161d;border:1px solid var(--line);border-radius:15px;padding:13px}
+.wheel-group h3{font-size:10px;letter-spacing:1.8px;color:var(--green);margin:0 0 10px;text-align:center}
+.wheel-row{display:flex;align-items:center;justify-content:center;gap:5px;color:var(--muted);font-size:10px}
+.wheel-column{height:210px;flex:1;min-width:38px;max-width:68px;overflow-y:auto;scroll-snap-type:y mandatory;scrollbar-width:none;overscroll-behavior:contain;position:relative;padding:84px 0}
+.wheel-column::-webkit-scrollbar{display:none}
+.wheel-item{display:block;width:100%;height:42px;border:0;background:transparent;color:#65717d;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;scroll-snap-align:center;cursor:pointer}
+.wheel-item.selected{color:#f4fff8;font-size:24px;font-weight:850}
+.calculator-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+.calculator-fields input,.calculator-fields select{width:100%;min-width:0;background:#0f141a;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:inherit}
+.calculator-result{display:grid;gap:5px;background:linear-gradient(145deg,#172b25,#141d20);border:1px solid #285340;border-radius:15px;padding:18px}
+.calculator-result span{font-size:10px;color:var(--green);font-weight:800;letter-spacing:1.5px}
+.calculator-result strong{font-size:clamp(27px,7vw,40px);font-variant-numeric:tabular-nums}
+.calculator-result small{font-size:11px;color:var(--muted)}
+@media(max-width:700px){.hiit-config{grid-template-columns:1fr 1fr}.rounds-wheel-group{grid-column:1/-1}.rounds-wheel-group .wheel-column{max-width:90px}.calculator-fields{grid-template-columns:1fr 1fr}}
+@media(max-width:420px){.hiit-config{gap:8px}.wheel-group{padding:9px 5px}.wheel-row{gap:2px}.wheel-row>span{font-size:9px}.wheel-column{min-width:30px}.calculator-fields{grid-template-columns:1fr}}

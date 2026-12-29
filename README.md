@@ -167,3 +167,14 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - Added per-set weight editing in Journal for AI workout set records.
 - Planner, Journal and Tabata settings are stored in browser localStorage on the device. Clearing Safari website data or using private browsing can remove or prevent persistence; data does not automatically sync between devices.
 - Tabata timing uses wall-clock timestamps to reduce drift while the page is active. iOS Safari may suspend timers or audio when the app is backgrounded or the phone is locked; reliable lock-screen reminders are not included in this version.
+
+
+## V1.10.1 updates
+- Renamed the Tabata section to HIIT.
+- Replaced numeric interval fields with scroll-wheel controls for work duration, rest duration and rounds; wheel changes play a soft tick using Web Audio after user interaction.
+- Added BMI Calculator using height and weight.
+- Added TDEE Calculator using the Mifflin-St Jeor equation and selectable activity multipliers.
+- Calculator inputs are processed locally in the browser.
+- Service worker cache updated to v1.10.1.
+
+Limitations: BMI is a screening measure and does not measure body-fat percentage. TDEE is an estimate; actual energy needs vary and should be calibrated against weight trends. iOS Safari may restrict timer operation when the page is backgrounded or the phone is locked.

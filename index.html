@@ -27,10 +27,11 @@
 
     <nav class="main-tabs" aria-label="SmartGym sections">
       <button class="main-tab active" data-page="aiPage">AI Workout</button>
-      <button class="main-tab" data-page="tabataPage">Tabata</button>
+      <button class="main-tab" data-page="hiitPage">HIIT</button>
       <button class="main-tab" data-page="plannerPage">Planner</button>
       <button class="main-tab" data-page="journalPage">Journal</button>
       <button class="main-tab" data-page="progressPage">Progress</button>
+      <button class="main-tab" data-page="calculatorsPage">Calculators</button>
     </nav>
     <section id="aiPage" class="app-page active">
     <section class="setup panel">
@@ -112,18 +113,18 @@
       <div class="panel history"><div class="section-heading"><div><p class="eyebrow">LOCAL HISTORY</p><h2>Workout sets & rep scores</h2></div><button id="clearHistory" class="text-button">Clear</button></div><div id="historyList" class="history-list"><p class="empty">Your completed sets will appear here.</p></div></div>
     </section>
     </section>
-    <section id="tabataPage" class="app-page" hidden>
+    <section id="hiitPage" class="app-page" hidden>
       <div class="panel module-panel">
-        <p class="eyebrow">INTERVAL TRAINING</p><h2>Tabata Timer</h2>
-        <p class="sub">Create your own work and rest intervals. The timer stays on this phone.</p>
-        <div class="tabata-display"><span id="tabataPhase">READY</span><strong id="tabataClock">00:60</strong><small id="tabataRound">ROUND 0 / 8</small></div>
-        <div class="module-fields">
-          <label class="field">Work (seconds)<input id="tabataWork" type="number" min="1" max="3600" value="60"></label>
-          <label class="field">Rest (seconds)<input id="tabataRest" type="number" min="0" max="3600" value="3"></label>
-          <label class="field">Rounds<input id="tabataRounds" type="number" min="1" max="99" value="8"></label>
+        <p class="eyebrow">INTERVAL TRAINING</p><h2>HIIT Timer</h2>
+        <p class="sub">Set work, rest and rounds using an iPhone-style scrolling wheel.</p>
+        <div class="hiit-config">
+          <div class="wheel-group"><h3>WORK</h3><div class="wheel-row"><div class="wheel-column" id="workMinutesWheel" aria-label="Work minutes"></div><span>min</span><div class="wheel-column" id="workSecondsWheel" aria-label="Work seconds"></div><span>sec</span></div></div>
+          <div class="wheel-group"><h3>REST</h3><div class="wheel-row"><div class="wheel-column" id="restMinutesWheel" aria-label="Rest minutes"></div><span>min</span><div class="wheel-column" id="restSecondsWheel" aria-label="Rest seconds"></div><span>sec</span></div></div>
+          <div class="wheel-group rounds-wheel-group"><h3>ROUNDS</h3><div class="wheel-row"><div class="wheel-column" id="roundsWheel" aria-label="Rounds"></div><span>rounds</span></div></div>
         </div>
-        <div class="module-actions"><button id="tabataStart" class="button primary">Start Tabata</button><button id="tabataPause" class="button secondary" disabled>Pause</button><button id="tabataReset" class="button secondary">Reset</button></div>
-        <p class="privacy-note">Keep this screen open while the timer runs. Background and locked-screen timing/alerts may be limited by iOS Safari.</p>
+        <div class="tabata-display"><span id="tabataPhase">READY</span><strong id="tabataClock">01:00</strong><small id="tabataRound">ROUND 0 / 8</small></div>
+        <div class="module-actions"><button id="tabataStart" class="button primary">Start HIIT</button><button id="tabataPause" class="button secondary" disabled>Pause</button><button id="tabataReset" class="button secondary">Reset</button></div>
+        <p class="privacy-note">Scroll the wheels to set each value. A soft tick plays as the selected value changes. Keep this screen open while the timer runs; iOS Safari may limit background timing.</p>
       </div>
     </section>
     <section id="plannerPage" class="app-page" hidden>
@@ -157,6 +158,32 @@
     </section>
     <section id="progressPage" class="app-page" hidden>
       <div class="panel module-panel"><p class="eyebrow">TRAINING OVERVIEW</p><h2>Progress</h2><div id="progressSummary" class="progress-grid"></div></div>
+    </section>
+    <section id="calculatorsPage" class="app-page" hidden>
+      <div class="panel module-panel">
+        <p class="eyebrow">BODY METRICS</p><h2>BMI Calculator</h2>
+        <div class="calculator-fields">
+          <label class="field">Height (cm)<input id="calcHeight" type="number" min="50" max="250" step="0.1" value="168"></label>
+          <label class="field">Weight (kg)<input id="calcWeight" type="number" min="20" max="350" step="0.1" value="79"></label>
+        </div>
+        <div class="calculator-result" id="bmiResult"><span>BMI</span><strong>—</strong><small>Enter your height and weight</small></div>
+      </div>
+      <div class="panel module-panel">
+        <p class="eyebrow">ENERGY NEEDS</p><h2>TDEE Calculator</h2>
+        <div class="calculator-fields">
+          <label class="field">Age<input id="calcAge" type="number" min="15" max="100" value="39"></label>
+          <label class="field">Sex<select id="calcSex"><option value="male">Male</option><option value="female">Female</option></select></label>
+          <label class="field">Activity level<select id="calcActivity">
+            <option value="1.2">Sedentary · little / no exercise</option>
+            <option value="1.375">Light · 1–3 days/week</option>
+            <option value="1.55" selected>Moderate · 3–5 days/week</option>
+            <option value="1.725">Active · 6–7 days/week</option>
+            <option value="1.9">Very active · hard daily training</option>
+          </select></label>
+        </div>
+        <div class="calculator-result" id="tdeeResult"><span>Estimated daily calories</span><strong>—</strong><small>Based on the Mifflin-St Jeor equation</small></div>
+        <p class="privacy-note">TDEE is an estimate, not a measured value. Use your weight trend over several weeks to adjust your calorie target.</p>
+      </div>
     </section>
     <footer><span>SMARTGYM WEB · PHONE EDITION</span><span>On-device camera processing · Local training data</span></footer>
   </main>
