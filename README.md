@@ -134,3 +134,23 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - Squat camera guidance now asks the user to frame from waist/hips to feet. The pose overlay focuses on lower-body landmarks.
 - A side or 30–45° front-side camera angle is recommended for more reliable knee-angle tracking.
 - Thresholds are heuristic and may need adjustment for camera angle, body proportions and visibility; validate on-device before relying on rep counts.
+
+
+## V1.9.14 – Squat Hip-Depth Detection
+- Squat rep detection now combines knee flexion with downward hip travel relative to the upright starting position.
+- The upright hip position is calibrated and gradually refreshed while standing.
+- A rep begins only after knee flexion (about 158° or less) AND hip descent of about 10% of hip-to-ankle length.
+- A rep completes when the user returns near upright (knee angle about 148° or more and hip position close to the standing baseline).
+- The user does not need to squat to the floor. Hip descent is measured relative to the user's own standing position, not proximity to the ground.
+- Squat detection uses the clearest visible side's hip, knee and ankle landmarks; side or 30–45° front-side camera placement is recommended.
+- These are heuristic starting thresholds. Validate with the actual camera angle and adjust if needed.
+
+
+## V1.9.15 – Multi-Person Skeleton Lock
+- PoseLandmarker now detects up to four people in the camera frame.
+- All detected skeletons are drawn grey until the user taps the intended skeleton.
+- The tapped skeleton is highlighted cyan and is the only person used for rep and hold-time calculations.
+- Other detected people remain grey and do not contribute to exercise metrics.
+- The locked person is followed using the hip/shoulder center. If the person is lost, rep counting pauses rather than switching automatically to another person. Tap the intended skeleton again to re-lock.
+- Lock is reset when the camera session is stopped/restarted.
+- Multi-person tracking is based on MediaPipe pose landmark proximity, not a permanent biometric identity; crossing or very close subjects may require re-locking.

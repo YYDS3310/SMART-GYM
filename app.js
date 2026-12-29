@@ -94,8 +94,15 @@ let holdStartedAt = 0;
 let currentHoldSeconds = 0;
 let repStartMetric = null;
 let repPeakMetric = null;
+let squatStandingHipY = null;
+let squatHipDropRatio = 0;
 let toastTimeout = null;
 let history = loadHistory();
+// Multi-person selection: only the explicitly locked skeleton can drive workout counting.
+let poseLocked = false;
+let lockedPoseCenter = null;
+let latestPoseSet = [];
+let poseLockLost = false;
 
 function showToast(message) {
   const toast = $("toast"); toast.textContent = message; toast.classList.add("show");
@@ -175,7 +182,7 @@ function selectExercise(key) {
   repCount = 0; setCount = 0; repDetails = [];
   curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 } };
   holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null;
-  movementPhase = "idle"; lastRepAt = 0; restDeadline = 0; restStartedAt = 0;
+  movementPhase = "idle"; squatStandingHipY = null; squatHipDropRatio = 0; lastRepAt = 0; restDeadline = 0; restStartedAt = 0;
   applyExerciseSettings();
   if (cameraActive) {
     phase = "starting";
@@ -308,11 +315,27 @@ function getMetric(lm) {
   const rightVisibility = minVis(...right);
   const leftAngle = leftVisibility >= .42 ? angle(...left) : null;
   const rightAngle = rightVisibility >= .42 ? angle(...right) : null;
-  const valid = [leftAngle, rightAngle].filter(v => Number.isFinite(v));
-  if (!valid.length) return null;
-  // Use the mean when both knees are visible; otherwise use the visible knee.
-  const confidence = valid.length === 2 ? Math.min(leftVisibility, rightVisibility) : Math.max(leftVisibility, rightVisibility);
-  return { value: valid.reduce((sum, v) => sum + v, 0) / valid.length, confidence, leftKnee: leftAngle, rightKnee: rightAngle };
+  const validSides = [];
+  if (leftVisibility >= .42 && Number.isFinite(leftAngle)) {
+    validSides.push({ angle:leftAngle, hip:L(23), knee:L(25), ankle:L(27), visibility:leftVisibility });
+  }
+  if (rightVisibility >= .42 && Number.isFinite(rightAngle)) {
+    validSides.push({ angle:rightAngle, hip:L(24), knee:L(26), ankle:L(28), visibility:rightVisibility });
+  }
+  if (!validSides.length) return null;
+  // Prefer the clearest side view. Averaging both sides can hide hip travel in a 3/4 camera view.
+  validSides.sort((a,b) => b.visibility-a.visibility);
+  const side = validSides[0];
+  const legLength = Math.hypot(side.hip.x-side.ankle.x, side.hip.y-side.ankle.y);
+  return {
+    value:side.angle,
+    confidence:side.visibility,
+    hipY:side.hip.y,
+    kneeY:side.knee.y,
+    ankleY:side.ankle.y,
+    legLength:Math.max(.12, legLength),
+    side: side === validSides[0] ? "visible" : "visible"
+  };
 }
 function startHold(now, metricValue) {
   if (!holdStartedAt) holdStartedAt = now;
@@ -376,23 +399,41 @@ function updateRepDetection(metric, now) {
       const held = stopHold(now); registerRep(now, held, estimateRepScore(metric, held)); movementPhase = "down"; repPeakMetric = null;
     }
   } else {
-    // Squat: count a controlled standing -> moderate knee bend -> standing cycle.
-    // A knee angle around/below 140° is enough depth; the user does NOT need to squat to the floor.
-    // Hysteresis prevents small knee movements from creating duplicate reps.
-    const squatDepthAngle = 140;
-    const squatStandAngle = 153;
-    if (movementPhase === "idle" && metric.value >= squatStandAngle) movementPhase = "standing";
-    if (movementPhase === "standing" && metric.value <= squatDepthAngle) {
-      movementPhase = "descending";
-      startHold(now, metric.value);
+    // Squat: require BOTH knee flexion and a noticeable downward hip movement.
+    // Hip travel is normalized to hip-to-ankle length; there is no requirement to reach the floor.
+    const squatStandAngle = 148;
+    const squatKneeBendAngle = 158;
+    const minHipDropRatio = 0.10;
+    const returnHipDropRatio = 0.045;
+    if (movementPhase === "idle" && metric.value >= squatStandAngle) {
+      squatStandingHipY = metric.hipY;
+      movementPhase = "standing";
+    }
+    if (movementPhase === "standing") {
+      if (metric.value >= squatStandAngle) {
+        squatStandingHipY = squatStandingHipY === null
+          ? metric.hipY
+          : squatStandingHipY * 0.92 + metric.hipY * 0.08;
+      }
+      const hipDrop = squatStandingHipY === null ? 0 : metric.hipY - squatStandingHipY;
+      squatHipDropRatio = hipDrop / metric.legLength;
+      if (metric.value <= squatKneeBendAngle && squatHipDropRatio >= minHipDropRatio) {
+        movementPhase = "descending";
+        repPeakMetric = metric.value;
+        startHold(now, metric.value);
+      }
     }
     if (movementPhase === "descending") {
-      startHold(now, metric.value);
+      const hipDrop = squatStandingHipY === null ? 0 : metric.hipY - squatStandingHipY;
+      squatHipDropRatio = hipDrop / metric.legLength;
       repPeakMetric = repPeakMetric === null ? metric.value : Math.min(repPeakMetric, metric.value);
-      if (metric.value >= squatStandAngle && now-lastRepAt > 700) {
+      startHold(now, metric.value);
+      if (metric.value >= squatStandAngle && squatHipDropRatio <= returnHipDropRatio && now-lastRepAt > 700) {
         const held = stopHold(now);
         registerRep(now, held, estimateRepScore(metric, held));
         movementPhase = "standing";
+        squatStandingHipY = metric.hipY;
+        squatHipDropRatio = 0;
         repPeakMetric = null;
       }
     }
@@ -647,22 +688,57 @@ function tickRest(now) {
 function playBeep() {
   try { const AudioCtx = window.AudioContext || window.webkitAudioContext; if (!AudioCtx) return; const ac = new AudioCtx(); const osc=ac.createOscillator(); const gain=ac.createGain(); osc.connect(gain); gain.connect(ac.destination); osc.frequency.value=880; gain.gain.value=.12; osc.start(); osc.stop(ac.currentTime+.22); osc.onended=()=>ac.close(); } catch {}
 }
-function drawPose(landmarks) {
-  const w = canvas.width, h = canvas.height; ctx.clearRect(0,0,w,h);
-  const squatMode = selectedExercise === "squat";
-  const links = squatMode
+function poseCenter(landmarks) {
+  // Hips are the most stable identity anchor for both full-body and lower-body squat framing.
+  const candidates = [23,24,11,12].map(i=>landmarks[i]).filter(p=>p && (p.visibility??1)>.35);
+  if (!candidates.length) return null;
+  return {x:candidates.reduce((v,p)=>v+p.x,0)/candidates.length,
+          y:candidates.reduce((v,p)=>v+p.y,0)/candidates.length};
+}
+function poseDistance(a,b) { return Math.hypot(a.x-b.x,a.y-b.y); }
+function drawPoseSet(poses, selectedIndex=-1) {
+  const w=canvas.width,h=canvas.height; ctx.clearRect(0,0,w,h);
+  const squatMode=selectedExercise==='squat';
+  const links=squatMode
     ? [[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[27,31],[28,32]]
     : [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[29,31],[30,32]];
-  const visibleIndices = squatMode ? [23,24,25,26,27,28,29,30,31,32] : Array.from({length:22},(_,i)=>i+11);
-  ctx.lineWidth = Math.max(2,w*.004); ctx.strokeStyle = "#68e0a0"; ctx.fillStyle = "#eafff2";
-  for (const [a,b] of links) { const p=landmarks[a],q=landmarks[b]; if ((p.visibility??1)>.40&&(q.visibility??1)>.40) {ctx.beginPath();ctx.moveTo(p.x*w,p.y*h);ctx.lineTo(q.x*w,q.y*h);ctx.stroke();} }
-  for (const i of visibleIndices) {const p=landmarks[i]; if ((p.visibility??1)>.45) {ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w*.005),0,Math.PI*2);ctx.fill();}}
+  const indices=squatMode?[23,24,25,26,27,28,29,30,31,32]:Array.from({length:22},(_,i)=>i+11);
+  poses.forEach((lm,index)=>{
+    const selected=index===selectedIndex;
+    ctx.lineWidth=Math.max(2,w*.004);
+    ctx.strokeStyle=selected?'#35e6ff':'#929ba3';
+    ctx.fillStyle=selected?'#35e6ff':'#aab2b9';
+    ctx.globalAlpha=selected?1:.58;
+    for(const [a,b] of links){const p=lm[a],q=lm[b];if(p&&q&&(p.visibility??1)>.40&&(q.visibility??1)>.40){ctx.beginPath();ctx.moveTo(p.x*w,p.y*h);ctx.lineTo(q.x*w,q.y*h);ctx.stroke();}}
+    for(const i of indices){const p=lm[i];if(p&&(p.visibility??1)>.45){ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w*.005),0,Math.PI*2);ctx.fill();}}
+    ctx.globalAlpha=1;
+  });
 }
+function selectPoseAt(clientX,clientY){
+  if(!latestPoseSet.length)return;
+  const r=canvas.getBoundingClientRect();
+  // Preview is mirrored horizontally.
+  const point={x:1-(clientX-r.left)/r.width,y:(clientY-r.top)/r.height};
+  let chosen=-1,best=Infinity;
+  latestPoseSet.forEach((lm,i)=>{
+    const visible=lm.filter(p=>p&&(p.visibility??1)>.35);
+    if(!visible.length)return;
+    const d=Math.min(...visible.map(p=>poseDistance(point,{x:p.x,y:p.y})));
+    if(d<best){best=d;chosen=i;}
+  });
+  if(chosen>=0&&best<.22){
+    const center=poseCenter(latestPoseSet[chosen]);
+    if(center){poseLocked=true;lockedPoseCenter=center;poseLockLost=false;drawPoseSet(latestPoseSet,chosen);showToast('Skeleton locked · Cyan = you · Grey = other people.');}
+  }
+}
+canvas.addEventListener('click',e=>selectPoseAt(e.clientX,e.clientY));
+canvas.addEventListener('touchend',e=>{if(e.changedTouches&&e.changedTouches[0]){const t=e.changedTouches[0];selectPoseAt(t.clientX,t.clientY);}},{passive:true});
+
 async function createPoseModel(delegate = poseDelegate) {
   if (!visionTaskRunner) throw new Error("Vision runtime is not ready");
   return PoseLandmarker.createFromOptions(visionTaskRunner, {
     baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task", delegate },
-    runningMode: "VIDEO", numPoses: 1,
+    runningMode: "VIDEO", numPoses: 4,
     minPoseDetectionConfidence: .50, minPosePresenceConfidence: .45, minTrackingConfidence: .45
   });
 }
@@ -708,6 +784,8 @@ async function recoverPoseModel(reason, useCpuFallback = false) {
   }
 }
 async function startCamera() {
+  poseLocked=false; lockedPoseCenter=null; latestPoseSet=[]; poseLockLost=false;
+  poseLocked=false; lockedPoseCenter=null; latestPoseSet=[]; poseLockLost=false;
   if (!window.isSecureContext) { showToast("Camera requires HTTPS or localhost."); return; }
   try {
     $("startCamera").disabled = true; $("startCamera").textContent = "Opening camera…";
@@ -733,6 +811,7 @@ async function startCamera() {
   }
 }
 function stopCamera() {
+  poseLocked=false; lockedPoseCenter=null; latestPoseSet=[]; poseLockLost=false;
   running=false; poseRecoveryInProgress=false; if (rafId) cancelAnimationFrame(rafId); rafId=null;
   if (cameraStream) cameraStream.getTracks().forEach(t=>t.stop()); cameraStream=null; video.srcObject=null;
   ctx.clearRect(0,0,canvas.width,canvas.height); $("cameraPlaceholder").style.display="flex";
@@ -752,32 +831,56 @@ function loop() {
           try {
             const result = landmarker.detectForVideo(video, now);
             poseInferenceErrors = 0;
-            const lm = result.landmarks?.[0] || null;
-            if (lm) {
+            const poses = result.landmarks || [];
+            latestPoseSet = poses;
+            let lm = null;
+            let activeIndex = -1;
+            if (poses.length) {
               lastPoseSeenAt = now;
-              drawPose(lm);
-              const metric=getMetric(lm); poseVisible=!!metric;
-              $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
-              $("poseStatus").textContent=metric?"POSE TRACKED · MOVE THROUGH FULL RANGE":"BODY PARTIALLY VISIBLE · ADJUST POSITION";
-              if (selectedExercise === "curl") {
-                const arms = getCurlArmMetrics(lm);
-                if (arms.left || arms.right) lastPoseAt=now;
-                updateCurlArm("left",arms.left,now); updateCurlArm("right",arms.right,now);
-              } else if (metric) { lastPoseAt=now; lastValidMetricAt=now; updateRepDetection(metric,now); }
-              else if (selectedExercise !== "curl" && lastValidMetricAt && now-lastValidMetricAt > 1500) {
-                // Keep reps, but release a stale half-rep state after sustained low landmark confidence.
-                movementPhase = "idle"; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null;
+              if (poseLocked && lockedPoseCenter) {
+                let nearest=-1, nearestDistance=Infinity;
+                poses.forEach((candidate,index)=>{
+                  const center=poseCenter(candidate); if(!center)return;
+                  const distance=poseDistance(center,lockedPoseCenter);
+                  if(distance<nearestDistance){nearestDistance=distance;nearest=index;}
+                });
+                // Do not auto-switch to a passer-by when the locked person is lost.
+                if(nearest>=0&&nearestDistance<.20){
+                  activeIndex=nearest; lm=poses[nearest];
+                  lockedPoseCenter=poseCenter(lm); poseLockLost=false;
+                } else { poseLockLost=true; }
+              }
+              drawPoseSet(poses,activeIndex);
+              if(!poseLocked){
+                poseVisible=false;
+                $("poseStatus").textContent="TAP YOUR SKELETON TO LOCK · CYAN = YOU";
+                $("visibilityState").textContent=`${poses.length} PERSON${poses.length===1?"":"S"} · SELECT`;
+              } else if(poseLockLost||!lm){
+                poseVisible=false;
+                $("poseStatus").textContent="LOCK LOST · TAP YOUR SKELETON TO RE-LOCK";
+                $("visibilityState").textContent="LOCK PAUSED";
+              } else {
+                const metric=getMetric(lm); poseVisible=!!metric;
+                $("visibilityState").textContent=metric?`${Math.round(metric.confidence*100)}%`:"Low";
+                $("poseStatus").textContent=metric?"SKELETON LOCKED · MOVE THROUGH FULL RANGE":"LOCKED · BODY PARTIALLY VISIBLE";
+                if(selectedExercise==="curl"){
+                  const arms=getCurlArmMetrics(lm);
+                  if(arms.left||arms.right)lastPoseAt=now;
+                  updateCurlArm("left",arms.left,now);updateCurlArm("right",arms.right,now);
+                } else if(metric){lastPoseAt=now;lastValidMetricAt=now;updateRepDetection(metric,now);}
+                else if(selectedExercise!=="curl"&&lastValidMetricAt&&now-lastValidMetricAt>1500){
+                  movementPhase="idle";holdStartedAt=0;currentHoldSeconds=0;repPeakMetric=null;
+                }
               }
             } else {
-              poseVisible=false;
-              ctx.clearRect(0,0,canvas.width,canvas.height);
+              latestPoseSet=[]; poseVisible=false; ctx.clearRect(0,0,canvas.width,canvas.height);
               $("visibilityState").textContent="Not found";
-              $("poseStatus").textContent="BODY NOT VISIBLE · STEP BACK INTO VIEW";
-              // Do not let an incomplete movement carry across a tracking gap.
-              movementPhase = "idle"; holdStartedAt = 0; currentHoldSeconds = 0;
-              curlArmState.left.phase = "idle"; curlArmState.left.holdStartedAt = 0; curlArmState.left.holdCandidateAt = 0;
-              curlArmState.right.phase = "idle"; curlArmState.right.holdStartedAt = 0; curlArmState.right.holdCandidateAt = 0;
-              if (lastPoseSeenAt && now - lastPoseSeenAt > 4500) recoverPoseModel("body not reacquired after 4.5 seconds");
+              $("poseStatus").textContent=poseLocked?"LOCKED PERSON NOT VISIBLE · TRACKING PAUSED":"NO PERSON FOUND · STEP INTO VIEW";
+              if(poseLocked)poseLockLost=true;
+              movementPhase="idle";holdStartedAt=0;currentHoldSeconds=0;
+              curlArmState.left.phase="idle";curlArmState.left.holdStartedAt=0;curlArmState.left.holdCandidateAt=0;
+              curlArmState.right.phase="idle";curlArmState.right.holdStartedAt=0;curlArmState.right.holdCandidateAt=0;
+              if(lastPoseSeenAt&&now-lastPoseSeenAt>4500)recoverPoseModel("body not reacquired after 4.5 seconds");
             }
           } catch(err) {
             poseInferenceErrors++;
@@ -811,7 +914,7 @@ document.querySelectorAll(".exercise-card").forEach(btn=>btn.addEventListener("c
 $("chestVariant").addEventListener("change", e => {
   if (running && !["selecting", "starting"].includes(phase)) { showToast("Choose the chest press variation after Give Me Five."); e.target.value = selectedChestVariant; return; }
   selectedChestVariant = e.target.value;
-  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null; movementPhase = "idle"; lastRepAt = 0;
+  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null; movementPhase = "idle"; squatStandingHipY = null; squatHipDropRatio = 0; lastRepAt = 0;
   applyExerciseSettings();
   if (running) { phase = "starting"; startDeadline = performance.now() + 3000; lastSpokenCountdown = null; readyGestureLatched = true; showToast(`${currentExerciseName()} selected · Starting in 3 seconds`); }
   else phase = "ready";
