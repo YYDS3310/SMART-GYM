@@ -154,3 +154,16 @@ Note: single-arm selection is based on pose landmark visibility. It is an estima
 - The locked person is followed using the hip/shoulder center. If the person is lost, rep counting pauses rather than switching automatically to another person. Tap the intended skeleton again to re-lock.
 - Lock is reset when the camera session is stopped/restarted.
 - Multi-person tracking is based on MediaPipe pose landmark proximity, not a permanent biometric identity; crossing or very close subjects may require re-locking.
+
+
+## V1.10.0 – Tabata, Planner and Training Journal
+- Added five app sections: AI Workout, Tabata, Planner, Journal and Progress.
+- Existing AI Workout and pose-tracking flow retained as the AI Workout page.
+- Added configurable Tabata work seconds, rest seconds and rounds, with start, pause/resume and reset controls.
+- Added a local Training Planner. Planned items remain outside the Journal until the user marks them complete.
+- Completing a planned item asks for actual reps, weight and sets, then moves it into the Journal.
+- Added manual completed-workout entry for workouts not performed with AI.
+- Completed AI Workout sessions are added to the Journal after all target sets are completed; per-set reps and hold duration are retained.
+- Added per-set weight editing in Journal for AI workout set records.
+- Planner, Journal and Tabata settings are stored in browser localStorage on the device. Clearing Safari website data or using private browsing can remove or prevent persistence; data does not automatically sync between devices.
+- Tabata timing uses wall-clock timestamps to reduce drift while the page is active. iOS Safari may suspend timers or audio when the app is backgrounded or the phone is locked; reliable lock-screen reminders are not included in this version.

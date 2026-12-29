@@ -25,6 +25,14 @@
       <div><p class="eyebrow">YOUR TRAINING, AUTOMATED</p><h1>Train. We’ll track every rep.</h1><p class="sub">Place your phone in front of you. SmartGym tracks reps, hold duration and estimated movement quality on your device.</p></div>
     </section>
 
+    <nav class="main-tabs" aria-label="SmartGym sections">
+      <button class="main-tab active" data-page="aiPage">AI Workout</button>
+      <button class="main-tab" data-page="tabataPage">Tabata</button>
+      <button class="main-tab" data-page="plannerPage">Planner</button>
+      <button class="main-tab" data-page="journalPage">Journal</button>
+      <button class="main-tab" data-page="progressPage">Progress</button>
+    </nav>
+    <section id="aiPage" class="app-page active">
     <section class="setup panel">
       <div class="section-heading"><div><p class="eyebrow">WORKOUT SETUP</p><h2>Choose your exercise</h2></div><span class="step-tag">01 / SETUP</span></div>
       <div class="exercise-grid" role="group" aria-label="Exercise">
@@ -103,7 +111,54 @@
       <div class="panel guidance"><p class="eyebrow">POSITIONING GUIDE</p><h2 id="guideTitle">Bicep Curl</h2><p id="guideText">Stand facing the camera with your upper body and both arms visible. Keep elbows near your sides and curl through a comfortable range.</p><ul><li>Keep your whole body in frame.</li><li>Use good lighting and avoid busy backgrounds.</li><li>Do not let equipment hide your joints.</li></ul><p class="camera-help">During rest, SmartGym pauses rep detection. Open your palm toward the camera to start early. After all sets, open your palm to choose another exercise without restarting the camera.</p><p class="warning-text">Prototype tip: start with slow, controlled reps. This version uses pose landmarks and simple movement rules, not a trained exercise classifier.</p></div>
       <div class="panel history"><div class="section-heading"><div><p class="eyebrow">LOCAL HISTORY</p><h2>Workout sets & rep scores</h2></div><button id="clearHistory" class="text-button">Clear</button></div><div id="historyList" class="history-list"><p class="empty">Your completed sets will appear here.</p></div></div>
     </section>
-    <footer><span>SMARTGYM WEB · PHONE EDITION</span><span>On-device camera processing</span></footer>
+    </section>
+    <section id="tabataPage" class="app-page" hidden>
+      <div class="panel module-panel">
+        <p class="eyebrow">INTERVAL TRAINING</p><h2>Tabata Timer</h2>
+        <p class="sub">Create your own work and rest intervals. The timer stays on this phone.</p>
+        <div class="tabata-display"><span id="tabataPhase">READY</span><strong id="tabataClock">00:60</strong><small id="tabataRound">ROUND 0 / 8</small></div>
+        <div class="module-fields">
+          <label class="field">Work (seconds)<input id="tabataWork" type="number" min="1" max="3600" value="60"></label>
+          <label class="field">Rest (seconds)<input id="tabataRest" type="number" min="0" max="3600" value="3"></label>
+          <label class="field">Rounds<input id="tabataRounds" type="number" min="1" max="99" value="8"></label>
+        </div>
+        <div class="module-actions"><button id="tabataStart" class="button primary">Start Tabata</button><button id="tabataPause" class="button secondary" disabled>Pause</button><button id="tabataReset" class="button secondary">Reset</button></div>
+        <p class="privacy-note">Keep this screen open while the timer runs. Background and locked-screen timing/alerts may be limited by iOS Safari.</p>
+      </div>
+    </section>
+    <section id="plannerPage" class="app-page" hidden>
+      <div class="panel module-panel">
+        <p class="eyebrow">PLAN YOUR NEXT SESSION</p><h2>Training Planner</h2>
+        <form id="plannerForm" class="planner-form">
+          <label class="field">Workout name<input id="planName" placeholder="e.g. Chest & Triceps" required></label>
+          <label class="field">Planned date<input id="planDate" type="date" required></label>
+          <label class="field">Exercise<input id="planExercise" placeholder="e.g. Bench Press" required></label>
+          <label class="field">Equipment (optional)<input id="planEquipment" placeholder="e.g. Dumbbell / Machine / Bodyweight"></label>
+          <div class="module-fields">
+            <label class="field">Sets<input id="planSets" type="number" min="1" max="30" value="3"></label>
+            <label class="field">Reps<input id="planReps" type="number" min="1" max="100" value="10"></label>
+            <label class="field">Weight (kg)<input id="planWeight" type="number" min="0" step="0.5" placeholder="Optional"></label>
+          </div>
+          <button class="button primary" type="submit">Add to Planner</button>
+        </form>
+      </div>
+      <div class="panel module-panel"><div class="section-heading"><div><p class="eyebrow">UPCOMING & TO-DO</p><h2>Planned Training</h2></div></div><div id="plannerList" class="module-list"></div></div>
+    </section>
+    <section id="journalPage" class="app-page" hidden>
+      <div class="panel module-panel"><p class="eyebrow">COMPLETED TRAINING ONLY</p><h2>Training Journal</h2><p class="sub">Only completed workouts appear here. AI workout sessions are added when all target sets are complete. Planner entries move here only when marked completed.</p>
+        <form id="manualJournalForm" class="planner-form">
+          <label class="field">Workout name<input id="manualName" placeholder="e.g. Evening Workout" required></label>
+          <label class="field">Exercise<input id="manualExercise" placeholder="e.g. Push Up" required></label>
+          <label class="field">Equipment (optional)<input id="manualEquipment" placeholder="e.g. Dumbbell / Machine / Bodyweight"></label>
+          <div class="module-fields"><label class="field">Sets<input id="manualSets" type="number" min="1" max="50" value="3"></label><label class="field">Reps<input id="manualReps" type="number" min="0" max="200" value="10"></label><label class="field">Weight (kg)<input id="manualWeight" type="number" min="0" step="0.5" placeholder="Optional"></label><label class="field">Duration (sec)<input id="manualDuration" type="number" min="0" max="86400" placeholder="Optional"></label></div>
+          <button class="button primary" type="submit">Save Completed Workout</button>
+        </form>
+        <div id="journalList" class="module-list"></div></div>
+    </section>
+    <section id="progressPage" class="app-page" hidden>
+      <div class="panel module-panel"><p class="eyebrow">TRAINING OVERVIEW</p><h2>Progress</h2><div id="progressSummary" class="progress-grid"></div></div>
+    </section>
+    <footer><span>SMARTGYM WEB · PHONE EDITION</span><span>On-device camera processing · Local training data</span></footer>
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="app.js"></script>

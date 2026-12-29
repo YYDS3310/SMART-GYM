@@ -6,6 +6,20 @@ const canvas = $("overlay");
 const ctx = canvas.getContext("2d");
 const STORAGE_KEY = "smartgym-workout-history-v1";
 const SETTINGS_KEY = "smartgym-exercise-settings-v1";
+const PLANNER_KEY = "smartgym-planner-v1";
+const JOURNAL_KEY = "smartgym-journal-v1";
+const TABATA_KEY = "smartgym-tabata-settings-v1";
+let plannerItems = loadLocalArray(PLANNER_KEY);
+let journalEntries = loadLocalArray(JOURNAL_KEY);
+let aiWorkoutSets = [];
+let tabataTimerId = null;
+let tabataRemaining = 60;
+let tabataRoundNow = 0;
+let tabataPhaseNow = "ready";
+let tabataEndAt = 0;
+let tabataPaused = false;
+let tabataPausedPhase = "work";
+
 
 const exerciseConfig = {
   curl: { name: "Bicep Curl", guide: "Face the camera with shoulders, elbows and wrists visible. SmartGym tracks left and right arms independently; curl one arm or alternate arms through a comfortable range.", metric: "elbow", top: 78, bottom: 142, start: "extended" },
@@ -115,6 +129,101 @@ function activePreset() { return exercisePresets[settingsKey()]; }
 function applyExerciseSettings() { const preset=activePreset(); const saved=savedSettings[settingsKey()] || preset; targetReps=Number.isFinite(Number(saved.reps)) ? Number(saved.reps) : preset.reps; targetSets=Number.isFinite(Number(saved.sets)) ? Number(saved.sets) : preset.sets; restDuration=Number.isFinite(Number(saved.rest)) ? Number(saved.rest) : preset.rest; $("targetReps").value=String(targetReps); $("targetSets").value=String(targetSets); $("restDuration").value=String(restDuration); updatePresetSummary(); }
 function saveExerciseSettings() { savedSettings[settingsKey()]={reps:targetReps,sets:targetSets,rest:restDuration}; localStorage.setItem(SETTINGS_KEY,JSON.stringify(savedSettings)); updatePresetSummary(); }
 function updatePresetSummary() { $("presetSummary").textContent=`${targetReps} reps · ${targetSets} sets · ${restDuration} sec rest`; }
+function loadLocalArray(key) {
+  try { const value = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(value) ? value : []; }
+  catch { return []; }
+}
+function savePlanner() { localStorage.setItem(PLANNER_KEY, JSON.stringify(plannerItems)); renderPlanner(); renderProgress(); }
+function saveJournal() { localStorage.setItem(JOURNAL_KEY, JSON.stringify(journalEntries)); renderJournal(); renderProgress(); }
+function localDateValue(date = new Date()) {
+  const y=date.getFullYear(),m=String(date.getMonth()+1).padStart(2,"0"),d=String(date.getDate()).padStart(2,"0");
+  return `${y}-${m}-${d}`;
+}
+function renderPlanner() {
+  const root=$("plannerList"); if(!root)return;
+  if(!plannerItems.length){root.innerHTML='<p class="empty">No planned workouts yet. Add your next training above.</p>';return;}
+  root.innerHTML=plannerItems.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).map(item=>`
+    <article class="module-item">
+      <div class="module-item-main"><strong>${escapeHtml(item.workoutName)}</strong><small>${escapeHtml(item.exercise)} · ${escapeHtml(item.date||"No date")}</small>
+      <small>${item.sets} sets · ${item.reps} reps${item.weight!==null&&item.weight!==undefined?` · ${item.weight} kg`:" · Weight not set"}</small></div>
+      <div class="module-item-actions"><button class="button primary small-button" data-complete-plan="${item.id}">Complete</button><button class="text-button" data-delete-plan="${item.id}">Delete</button></div>
+    </article>`).join("");
+}
+function renderJournal() {
+  const root=$("journalList"); if(!root)return;
+  if(!journalEntries.length){root.innerHTML='<p class="empty">No completed workouts yet. Complete a planned workout or finish an AI workout.</p>';return;}
+  root.innerHTML=journalEntries.slice().sort((a,b)=>(b.completedAt||"").localeCompare(a.completedAt||"")).map(entry=>`
+    <article class="module-item journal-entry"><div class="module-item-main"><strong>${escapeHtml(entry.name||"Workout")}</strong><small>${new Date(entry.completedAt||Date.now()).toLocaleString()} · ${escapeHtml(entry.source||"Manual")}</small>
+    ${(entry.exercises||[]).map((ex,exIndex)=>`<small>• ${escapeHtml(ex.name)}${ex.equipment?` · ${escapeHtml(ex.equipment)}`:""} — ${ex.sets||1} sets × ${ex.reps||0} reps${ex.weight!==null&&ex.weight!==undefined?` · ${ex.weight} kg`:""}${ex.duration?` · ${ex.duration}s`:""}</small>${(ex.setDetails||[]).map((set,setIndex)=>`<small class="set-detail-line">Set ${set.set||setIndex+1}: ${set.reps||0} reps · ${set.weight===null||set.weight===undefined?"Weight not set":`${set.weight} kg`}${set.holdSeconds?` · ${Number(set.holdSeconds).toFixed(1)}s hold`:""} <button class="text-button inline-edit" data-edit-set-weight="${entry.id}" data-ex-index="${exIndex}" data-set-index="${setIndex}">Edit</button></small>`).join("")}`).join("")}</div>
+    <div class="module-item-actions"><button class="text-button" data-edit-weight="${entry.id}">Edit Weight</button><button class="text-button" data-delete-journal="${entry.id}">Delete</button></div></article>`).join("");
+}
+function renderProgress() {
+  const root=$("progressSummary"); if(!root)return;
+  const ai=journalEntries.filter(x=>x.source==="AI Workout").length;
+  const manual=journalEntries.length-ai;
+  const exercises=journalEntries.reduce((n,x)=>n+(x.exercises||[]).length,0);
+  const totalSets=journalEntries.reduce((n,x)=>(x.exercises||[]).reduce((s,e)=>s+(Number(e.sets)||0),n),0);
+  root.innerHTML=`<div class="progress-card"><small>Completed Workouts</small><strong>${journalEntries.length}</strong></div><div class="progress-card"><small>AI Workouts</small><strong>${ai}</strong></div><div class="progress-card"><small>Manual / Planned</small><strong>${manual}</strong></div><div class="progress-card"><small>Total Sets</small><strong>${totalSets}</strong></div><div class="progress-card"><small>Exercises Logged</small><strong>${exercises}</strong></div><div class="progress-card"><small>Upcoming Plans</small><strong>${plannerItems.length}</strong></div>`;
+}
+function completePlannerItem(id) {
+  const index=plannerItems.findIndex(x=>x.id===id); if(index<0)return;
+  const item=plannerItems[index];
+  const actualReps=prompt(`Actual reps completed for ${item.exercise}:`,String(item.reps));
+  if(actualReps===null)return;
+  const actualWeight=prompt("Actual weight in kg (leave blank if not used):",item.weight??"");
+  if(actualWeight===null)return;
+  const actualSets=prompt("Actual number of sets completed:",String(item.sets));
+  if(actualSets===null)return;
+  plannerItems.splice(index,1);
+  journalEntries.unshift({id:`journal-${Date.now()}`,name:item.workoutName,source:"Manual / Planner",completedAt:new Date().toISOString(),exercises:[{name:item.exercise,equipment:item.equipment||"",sets:Math.max(1,Number(actualSets)||item.sets),reps:Math.max(0,Number(actualReps)||0),weight:actualWeight.trim()===""?null:Number(actualWeight),setDetails:Array.from({length:Math.max(1,Number(actualSets)||item.sets)},(_,i)=>({set:i+1,reps:Math.max(0,Number(actualReps)||0),weight:actualWeight.trim()===""?null:Number(actualWeight)}))}]});
+  savePlanner(); saveJournal(); showToast("Completed plan moved to Journal");
+}
+function startTabata() {
+  const work=Math.max(1,Math.min(3600,Number($("tabataWork").value)||60));
+  const rest=Math.max(0,Math.min(3600,Number($("tabataRest").value)||0));
+  const rounds=Math.max(1,Math.min(99,Number($("tabataRounds").value)||8));
+  localStorage.setItem(TABATA_KEY,JSON.stringify({work,rest,rounds}));
+  if(tabataTimerId)clearInterval(tabataTimerId);
+  tabataRoundNow=1;tabataPhaseNow="work";tabataRemaining=work;tabataPaused=false;tabataEndAt=Date.now()+work*1000;
+  tabataTimerId=setInterval(tickTabata,200);renderTabata();
+}
+function renderTabata() {
+  if(!$("tabataClock"))return;
+  const seconds=Math.max(0,Math.ceil(tabataRemaining));
+  $("tabataClock").textContent=`${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;
+  $("tabataPhase").textContent=tabataPhaseNow==="ready"?"READY":tabataPhaseNow==="work"?"WORK":tabataPhaseNow==="rest"?"REST":tabataPhaseNow==="paused"?"PAUSED":"COMPLETE";
+  $("tabataRound").textContent=`ROUND ${tabataRoundNow} / ${Math.max(1,Number($("tabataRounds").value)||8)}`;
+  $("tabataStart").disabled=tabataPhaseNow==="work"||tabataPhaseNow==="rest";
+  $("tabataPause").disabled=tabataPhaseNow==="ready"||tabataPhaseNow==="complete";
+  $("tabataPause").textContent=tabataPaused?"Resume":"Pause";
+}
+function tickTabata() {
+  if(tabataPaused)return;
+  tabataRemaining=Math.max(0,(tabataEndAt-Date.now())/1000);
+  if(tabataRemaining<=0) {
+    const work=Math.max(1,Number($("tabataWork").value)||60),rest=Math.max(0,Number($("tabataRest").value)||0),rounds=Math.max(1,Number($("tabataRounds").value)||8);
+    if(tabataPhaseNow==="work"&&rest>0){tabataPhaseNow="rest";tabataRemaining=rest;}
+    else if(tabataPhaseNow==="rest"&&tabataRoundNow<rounds){tabataRoundNow++;tabataPhaseNow="work";tabataRemaining=work;}
+    else if(tabataPhaseNow==="work"&&tabataRoundNow<rounds){tabataRoundNow++;tabataPhaseNow="work";tabataRemaining=work;}
+    else {tabataPhaseNow="complete";tabataRemaining=0;clearInterval(tabataTimerId);tabataTimerId=null;showToast("Tabata complete");renderTabata();return;}
+    tabataEndAt=Date.now()+tabataRemaining*1000;
+  }
+  renderTabata();
+}
+function pauseTabata() {
+  if(tabataPhaseNow==="ready"||tabataPhaseNow==="complete")return;
+  if(!tabataPaused){tabataRemaining=Math.max(0,(tabataEndAt-Date.now())/1000);tabataPausedPhase=tabataPhaseNow;tabataPaused=true;tabataPhaseNow="paused";}
+  else {tabataPaused=false;tabataPhaseNow=tabataPausedPhase;tabataEndAt=Date.now()+tabataRemaining*1000;}
+  renderTabata();
+}
+function resetTabata() {
+  if(tabataTimerId)clearInterval(tabataTimerId);tabataTimerId=null;tabataPaused=false;tabataPhaseNow="ready";tabataRoundNow=0;tabataRemaining=Math.max(1,Number($("tabataWork").value)||60);renderTabata();
+}
+function showPage(pageId) {
+  document.querySelectorAll(".app-page").forEach(page=>{const active=page.id===pageId;page.hidden=!active;page.classList.toggle("active",active);});
+  document.querySelectorAll(".main-tab").forEach(tab=>tab.classList.toggle("active",tab.dataset.page===pageId));
+  if(pageId==="plannerPage")renderPlanner(); if(pageId==="journalPage")renderJournal(); if(pageId==="progressPage")renderProgress();
+}
 function saveHistory() { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 50))); renderHistory(); }
 function renderHistory() {
   const root = $("historyList");
@@ -178,7 +287,58 @@ function selectExercise(key) {
   }
   selectedExercise = key;
   exitConfirmPending = false; exitConfirmDeadline = 0;
-  document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
+  // Multi-page modules: Planner, Journal, Tabata and Progress.
+document.querySelectorAll(".main-tab").forEach(tab=>tab.addEventListener("click",()=>showPage(tab.dataset.page)));
+$("plannerForm").addEventListener("submit",e=>{
+  e.preventDefault();
+  const weight=$("planWeight").value.trim();
+  plannerItems.push({id:`plan-${Date.now()}`,workoutName:$("planName").value.trim(),date:$("planDate").value,exercise:$("planExercise").value.trim(),equipment:$("planEquipment").value.trim(),sets:Math.max(1,Number($("planSets").value)||1),reps:Math.max(1,Number($("planReps").value)||1),weight:weight===""?null:Number(weight),status:"planned",createdAt:new Date().toISOString()});
+  savePlanner();e.target.reset();$("planSets").value=3;$("planReps").value=10;showToast("Added to Training Planner");
+});
+$("plannerList").addEventListener("click",e=>{
+  const complete=e.target.closest("[data-complete-plan]"); const del=e.target.closest("[data-delete-plan]");
+  if(complete){completePlannerItem(complete.dataset.completePlan);return;}
+  if(del){plannerItems=plannerItems.filter(x=>x.id!==del.dataset.deletePlan);savePlanner();showToast("Plan deleted");}
+});
+$("manualJournalForm").addEventListener("submit",e=>{
+  e.preventDefault();
+  const weight=$("manualWeight").value.trim(),duration=$("manualDuration").value.trim();
+  journalEntries.unshift({id:`manual-${Date.now()}`,name:$("manualName").value.trim(),source:"Manual",completedAt:new Date().toISOString(),exercises:[{name:$("manualExercise").value.trim(),equipment:$("manualEquipment").value.trim(),sets:Math.max(1,Number($("manualSets").value)||1),reps:Math.max(0,Number($("manualReps").value)||0),weight:weight===""?null:Number(weight),duration:duration===""?null:Number(duration),setDetails:Array.from({length:Math.max(1,Number($("manualSets").value)||1)},(_,i)=>({set:i+1,reps:Math.max(0,Number($("manualReps").value)||0),weight:weight===""?null:Number(weight),duration:duration===""?null:Number(duration)}))}]});
+  saveJournal();e.target.reset();$("manualSets").value=3;$("manualReps").value=10;showToast("Workout saved to Journal");
+});
+$("journalList").addEventListener("click",e=>{
+  const del=e.target.closest("[data-delete-journal]"),edit=e.target.closest("[data-edit-weight]"),setEdit=e.target.closest("[data-edit-set-weight]");
+  if(del){journalEntries=journalEntries.filter(x=>x.id!==del.dataset.deleteJournal);saveJournal();showToast("Journal entry deleted");return;}
+  if(setEdit){
+    const entry=journalEntries.find(x=>x.id===setEdit.dataset.editSetWeight);
+    const ex=entry?.exercises?.[Number(setEdit.dataset.exIndex)];
+    const set=ex?.setDetails?.[Number(setEdit.dataset.setIndex)];
+    if(!set)return;
+    const value=prompt("Actual weight for this set in kg (leave blank to clear):",set.weight??"");
+    if(value===null)return;
+    set.weight=value.trim()===""?null:Number(value);saveJournal();showToast("Set weight updated");return;
+  }
+  if(edit){
+    const entry=journalEntries.find(x=>x.id===edit.dataset.editWeight);if(!entry||!entry.exercises?.length)return;
+    const current=entry.exercises[0].weight??"";
+    const value=prompt("Enter actual weight in kg (leave blank to clear):",String(current));
+    if(value===null)return;
+    entry.exercises[0].weight=value.trim()===""?null:Number(value);
+    saveJournal();showToast("Journal weight updated");
+  }
+});
+$("tabataStart").addEventListener("click",startTabata);
+$("tabataPause").addEventListener("click",pauseTabata);
+$("tabataReset").addEventListener("click",resetTabata);
+try {
+  const savedTabata=JSON.parse(localStorage.getItem(TABATA_KEY)||"null");
+  if(savedTabata){$("tabataWork").value=savedTabata.work;$("tabataRest").value=savedTabata.rest;$("tabataRounds").value=savedTabata.rounds;}
+} catch {}
+tabataRemaining=Math.max(1,Number($("tabataWork").value)||60);
+renderTabata();renderPlanner();renderJournal();renderProgress();
+$("planDate").value=localDateValue();
+
+document.querySelectorAll(".exercise-card").forEach(b => b.classList.toggle("selected", b.dataset.exercise === key));
   repCount = 0; setCount = 0; repDetails = [];
   curlArmState = { left: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 }, right: { phase: "idle", holdStartedAt: 0, holdCandidateAt: 0, peak: null, reps: 0, lastHoldSeconds: 0, lastSeenAt: 0 } };
   holdStartedAt = 0; currentHoldSeconds = 0; repStartMetric = null; repPeakMetric = null;
@@ -632,12 +792,23 @@ function finishSet() {
   exitConfirmPending = false; exitConfirmDeadline = 0;
   if (repCount <= 0 || phase === "rest") return;
   setCount += 1;
-  history.unshift({exercise:currentExerciseName(),set:setCount,reps:repCount,repDetails:repDetails.slice(),averageScore:repDetails.length ? Math.round(repDetails.reduce((sum, rep) => sum + rep.score, 0) / repDetails.length) : null,date:new Date().toISOString()});
+  const completedSet = {exercise:currentExerciseName(),set:setCount,reps:repCount,repDetails:repDetails.slice(),averageScore:repDetails.length ? Math.round(repDetails.reduce((sum, rep) => sum + rep.score, 0) / repDetails.length) : null,date:new Date().toISOString()};
+  history.unshift(completedSet);
+  aiWorkoutSets.push({set:setCount,reps:repCount,weight:null,repDetails:repDetails.slice()});
   saveHistory();
   if (selectedExercise === "curl") curlArmState = { left: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 }, right: { phase: "idle", holdStartedAt: 0, peak: null, reps: 0 } };
   playSetCompleteCue(); speak("Set complete");
   repDetails = []; lastSpokenCountdown = null;
   if (setCount >= targetSets) {
+    journalEntries.unshift({
+      id:`ai-${Date.now()}`,
+      name:`${currentExerciseName()} Workout`,
+      source:"AI Workout",
+      completedAt:new Date().toISOString(),
+      exercises:[{name:currentExerciseName(),sets:aiWorkoutSets.length,reps:aiWorkoutSets.reduce((sum,s)=>sum+s.reps,0),weight:null,setDetails:aiWorkoutSets.map(s=>({set:s.set,reps:s.reps,weight:null,holdSeconds:s.repDetails.length?s.repDetails.reduce((n,r)=>n+(r.holdSeconds||0),0):0}))}]
+    });
+    aiWorkoutSets=[];
+    saveJournal();
     phase = "complete"; restStartedAt = 0; restDeadline = 0;
     $("timerDisplay").textContent = "00:00"; $("timerProgress").style.width = "100%";
     $("timerCard").classList.remove("timer-active");
@@ -914,7 +1085,7 @@ document.querySelectorAll(".exercise-card").forEach(btn=>btn.addEventListener("c
 $("chestVariant").addEventListener("change", e => {
   if (running && !["selecting", "starting"].includes(phase)) { showToast("Choose the chest press variation after Give Me Five."); e.target.value = selectedChestVariant; return; }
   selectedChestVariant = e.target.value;
-  repCount = 0; setCount = 0; repDetails = []; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null; movementPhase = "idle"; squatStandingHipY = null; squatHipDropRatio = 0; lastRepAt = 0;
+  repCount = 0; setCount = 0; repDetails = []; aiWorkoutSets = []; holdStartedAt = 0; currentHoldSeconds = 0; repPeakMetric = null; movementPhase = "idle"; squatStandingHipY = null; squatHipDropRatio = 0; lastRepAt = 0;
   applyExerciseSettings();
   if (running) { phase = "starting"; startDeadline = performance.now() + 3000; lastSpokenCountdown = null; readyGestureLatched = true; showToast(`${currentExerciseName()} selected · Starting in 3 seconds`); }
   else phase = "ready";
